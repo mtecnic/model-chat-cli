@@ -71,6 +71,11 @@ class BenchView:
         benches = self._select_benchmarks()
         if not benches:
             return "back"
+        if benches == ["deepswe"]:
+            from ui.deepswe import DeepSWEView
+            await DeepSWEView(self.console, self.server, self.model).run()
+            self._wait_for_enter()
+            return "back"
         n = self._select_sample_size()
         concurrency = int(Prompt.ask("[prompt]Concurrent requests[/prompt]",
                                      choices=["1", "2", "4", "8", "16"], default="4"))
@@ -92,12 +97,15 @@ class BenchView:
         if len(summaries) > 1:
             self._print_overview(summaries)
 
+        self._wait_for_enter()
+        return "back"
+
+    def _wait_for_enter(self):
         try:
             Prompt.ask("\n  [chrome]Press Enter to return to chat[/chrome]",
                        default="", show_default=False)
         except (KeyboardInterrupt, EOFError):
             pass
-        return "back"
 
     def _select_benchmarks(self) -> List[Benchmark]:
         self.console.print("  [chrome.header]Benchmarks[/chrome.header]\n")
@@ -105,6 +113,9 @@ class BenchView:
             cached = " [status.ok](cached)[/status.ok]" if load_cached(cls.key) is not None else ""
             self.console.print(format_menu_item(str(i), f"{cls.name}{cached}", cls.description))
         self.console.print(format_menu_item("A", "All of the above"))
+        self.console.print(format_menu_item(
+            "D", "DeepSWE-10 [chrome](agentic coding \u00b7 hours \u00b7 Docker)[/chrome]",
+            "10 fixed DeepSWE tasks solved by mini-swe-agent in sandboxes, graded by hidden tests"))
         self.console.print("  [chrome]Q.[/chrome] Cancel\n")
 
         while True:
@@ -113,6 +124,8 @@ class BenchView:
                 return []
             if raw == "a":
                 return [cls() for cls in ALL_BENCHMARKS]
+            if raw == "d":
+                return ["deepswe"]
             try:
                 picks = [int(p) for p in raw.replace(" ", ",").split(",") if p]
             except ValueError:
@@ -123,7 +136,7 @@ class BenchView:
                     if p not in seen:
                         seen.append(p)
                 return [ALL_BENCHMARKS[p - 1]() for p in seen]
-            self.console.print("  [status.error]Enter numbers from the list, A or Q.[/status.error]")
+            self.console.print("  [status.error]Enter numbers from the list, A, D or Q.[/status.error]")
 
     def _select_sample_size(self) -> Optional[int]:
         self.console.print()

@@ -1,0 +1,81 @@
+{
+    "id": "65da42d3-079b-44d0-9df8-799cdb8d82d2",
+    "started_at": "2026-11-27T05:43:44.504167",
+    "updated_at": "2026-11-27T05:57:33.370222",
+    "finished_at": "2026-11-27T05:57:33.370222",
+    "n_total_trials": 1,
+    "stats": {
+        "n_completed_trials": 1,
+        "n_errored_trials": 0,
+        "n_running_trials": 0,
+        "n_pending_trials": 0,
+        "n_cancelled_trials": 0,
+        "n_retries": 0,
+        "evals": {
+            "oracle__tasks": {
+                "n_trials": 1,
+                "n_errors": 0,
+                "metrics": [
+                    {
+                        "f2p": 1.0,
+                        "f2p_passed": 24.0,
+                        "f2p_total": 24.0,
+                        "p2p": 1.0,
+                        "p2p_passed": 295.0,
+                        "p2p_total": 295.0,
+                        "partial": 1.0,
+                        "reward": 1.0
+                    }
+                ],
+                "pass_at_k": {},
+                "reward_stats": {
+                    "reward": {
+                        "1": [
+                            "vulture-persistent-analysis-cach__TATQKse"
+                        ]
+                    },
+                    "f2p_total": {
+                        "24": [
+                            "vulture-persistent-analysis-cach__TATQKse"
+                        ]
+                    },
+                    "f2p_passed": {
+                        "24": [
+                            "vulture-persistent-analysis-cach__TATQKse"
+                        ]
+                    },
+                    "p2p_total": {
+                        "295": [
+                            "vulture-persistent-analysis-cach__TATQKse"
+                        ]
+                    },
+                    "p2p_passed": {
+                        "295": [
+                            "vulture-persistent-analysis-cach__TATQKse"
+                        ]
+                    },
+                    "f2p": {
+                        "1.0": [
+                            "vulture-persistent-analysis-cach__TATQKse"
+                        ]
+                    },
+                    "p2p": {
+                        "1.0": [
+                            "vulture-persistent-analysis-cach__TATQKse"
+                        ]
+                    },
+                    "partial": {
+                        "1.0": [
+                            "vulture-persistent-analysis-cach__TATQKse"
+                        ]
+                    }
+                },
+                "exception_stats": {}
+            }
+        },
+        "n_input_tokens": null,
+        "n_cache_tokens": null,
+        "n_output_tokens": null,
+        "cost_usd": null
+    }
+}

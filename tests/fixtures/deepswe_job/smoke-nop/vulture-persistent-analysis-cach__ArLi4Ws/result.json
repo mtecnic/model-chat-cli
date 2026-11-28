@@ -1,0 +1,113 @@
+{
+    "id": "b11379ae-e1bf-4ae8-873a-dce547b600e5",
+    "task_name": "datacurve/vulture-persistent-analysis-cache",
+    "trial_name": "vulture-persistent-analysis-cach__ArLi4Ws",
+    "trial_uri": "file:///home/user/.model_chat_bench/deepswe_jobs/smoke-nop/vulture-persistent-analysis-cach__ArLi4Ws",
+    "task_id": {
+        "path": "deepswe/tasks/vulture-persistent-analysis-cache"
+    },
+    "source": "tasks",
+    "task_checksum": "a8c99ebf7745d9c5e8f796f7973a8f0aba43b6404632b9c2cb70c8cc9ddedfcb",
+    "config": {
+        "task": {
+            "path": "deepswe/tasks/vulture-persistent-analysis-cache",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "tasks"
+        },
+        "trial_name": "vulture-persistent-analysis-cach__ArLi4Ws",
+        "trials_dir": "deepswe_jobs/smoke-nop",
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "nop",
+            "import_path": null,
+            "model_name": null,
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "kwargs": {},
+            "env": {}
+        },
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "suppress_override_warnings": false,
+            "mounts": null,
+            "env": {},
+            "kwargs": {}
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "env": {},
+            "disable": false
+        },
+        "artifacts": [],
+        "job_id": "0876f85b-74c7-4592-a42b-3fb929107e77"
+    },
+    "agent_info": {
+        "name": "nop",
+        "version": "1.0.0",
+        "model_info": null
+    },
+    "agent_result": {
+        "n_input_tokens": null,
+        "n_cache_tokens": null,
+        "n_output_tokens": null,
+        "cost_usd": null,
+        "peak_context_tokens": null,
+        "summarization_count": null,
+        "n_agent_steps": null,
+        "rollout_details": null,
+        "metadata": null
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 0,
+            "f2p_total": 24,
+            "f2p_passed": 0,
+            "p2p_total": 295,
+            "p2p_passed": 295,
+            "f2p": 0.0,
+            "p2p": 1.0,
+            "partial": 0.9247648902821317
+        }
+    },
+    "exception_info": null,
+    "started_at": "2026-11-27T05:58:21.074670Z",
+    "finished_at": "2026-11-27T06:00:40.724985Z",
+    "environment_setup": {
+        "started_at": "2026-11-27T05:58:21.090903Z",
+        "finished_at": "2026-11-27T05:58:22.063351Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-11-27T05:58:22.063385Z",
+        "finished_at": "2026-11-27T05:58:22.063433Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-11-27T05:58:22.063464Z",
+        "finished_at": "2026-11-27T05:58:22.063485Z"
+    },
+    "verifier": {
+        "started_at": "2026-11-27T05:58:32.766502Z",
+        "finished_at": "2026-11-27T06:00:40.724976Z"
+    },
+    "n_agent_steps": null,
+    "step_results": null
+}
