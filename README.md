@@ -56,7 +56,7 @@ That's it. The app scans your subnet, finds every model server, and drops you in
 │  ▶  Stress Testing   │  6 modes incl. realistic-user (Poisson) and tool bench      │
 │  ▶  Tool Bench       │  45 agentic tasks across 6 difficulty tiers                 │
 │  ▶  Benchmarks       │  GSM8K · MMLU-Pro · ARC-Challenge · HumanEval accuracy      │
-│  ▶  DeepSWE-10       │  Agentic coding: 10 real repo tasks in Docker sandboxes     │
+│  ▶  DeepSWE-BAR-6    │  Agentic coding: 6 real repo tasks in Docker sandboxes      │
 └──────────────────────┴─────────────────────────────────────────────────────────────┘
 ```
 
@@ -205,15 +205,20 @@ Standard question sets with automatic grading, so scores are comparable to publi
 
 > **HumanEval runs model-generated code on your machine.** It runs in a separate process with CPU, memory and time limits in an empty temp directory, but it is not a security sandbox. The app asks before running it.
 
-### DeepSWE-10 (agentic coding)
+### DeepSWE-BAR-6 (agentic coding)
 
-Option **D** in the `/bench` menu. The model works as a coding agent on 10 real repository tasks from Datacurve's [DeepSWE](https://github.com/datacurve-ai/deep-swe). Each task runs in its own Docker sandbox, and the model's patch is graded by hidden tests. A run takes hours, not minutes.
+Option **D** in the `/bench` menu. The model works as a coding agent on 6 real repository tasks from Datacurve's [DeepSWE](https://github.com/datacurve-ai/deep-swe). Each task runs in its own Docker sandbox, and the model's patch is graded by hidden tests. A run takes hours, not minutes.
 
-| Language | Tasks |
-|----------|-------|
-| TypeScript | happy-dom, sql-formatter, awilix, ofetch |
-| Python | returns, vulture, tomlkit |
-| Go | ytt, golang/geo, kcp-go |
+| Role | Task | Lang | All models | 5 best configs |
+|------|------|------|-----------:|---------------:|
+| canary | awilix-async-container-initialization | TS | 29% | 0.95 |
+| anchor | tomlkit-toml-table-converters | Python | 69% | 1.00 |
+| anchor | kcp-go-multiplexed-kcp-streams | Go | 72% | 1.00 |
+| anchor | vulture-persistent-analysis-cache | Python | 31% | 1.00 |
+| hard | termenv-preserve-ansi-resets | Go | 12% | 0.55 |
+| hard | obsidian-linter-auto-table-of-contents | TS | 2.5% | 0.35 |
+
+Anchors are easy tasks that catch harness or API regressions; the canary is a task our model used to fail; the two hard tasks are among the hardest in the corpus and are where progress shows. obsidian-linter is nearly unsolved by the whole leaderboard, so a failure there is not a regression.
 
 **How it works.** [Pier](https://pypi.org/project/datacurve-pier/) runs [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) inside each task's container. The agent talks to the selected server through Pier's egress proxy, and the proxy only lets the sandbox reach that server. When the agent finishes, Pier runs the task's hidden tests in a separate container. A task passes only if every target test passes and no existing test breaks. The live grid shows each task's phase (building image → installing agent → agent step N → running tests) and its result.
 
@@ -240,9 +245,9 @@ python benchmarks/tools/patch_pier_ports.py 8000           # allow it
 - Choose 1 or 3 attempts per task, and 1 – 3 tasks at a time. Each agent run can take up to 3 hours (the task's own time limit). With a local model, expect roughly 30 – 90 minutes per run.
 - Ctrl+C stops the run. Pier and this job's containers are shut down (this can take up to a minute), and the tasks that already finished are scored.
 - Results are saved to `~/.model_chat_bench/results/` like the other benchmarks. Pier's job files and logs go to `~/.model_chat_bench/deepswe_jobs/`. To replay the agent's actions for a run, use `pier view <job dir>`.
-- The summary shows the pass rate with a 95% CI, then places your model in a table of leaderboard models' scores on the same 10 tasks.
+- The summary shows the **suite score** (mean partial credit: the share of each task's tests that pass, so a near-miss patch scores ~0.9 instead of 0), the binary pass rate with a 95% CI, and a table of leaderboard models' pass rates on the same 6 tasks. Rank runs on the suite score.
 
-**How the 10 tasks were chosen.** The tasks were picked once, using only other models' results: small repos, solved by 25 – 75% of leaderboard models and by some (but not most) open-weight models, with at most one task per project. The list is frozen in `benchmarks/deepswe_subset.json` and must not be changed after seeing your own results. The reference scores are unofficial community data (about 4 trials per model per task). This subset is easier than the full 113-task set, so compare models with the "These 10" column, not the full-set score. `benchmarks/tools/build_deepswe_subset.py` refreshes the metadata and reference scores without re-picking tasks.
+**How the 6 tasks were chosen.** The tasks were picked once (2026-11-29) from the official [Datacurve trial data](https://deepswe.datacurve.ai/) only (70 model configs, about 4 trials each), never from our own results: 3 easy anchors in different languages, the one historical failure as canary, and the 2 hardest tasks that frontier configs still sometimes solve. At most one task per project. The list is frozen in `benchmarks/deepswe_subset.json` and must not be changed after seeing your own results. The subset is harder than the corpus average on purpose: the best single leaderboard config scores 58% on it. Compare models with the "These 6" column. `benchmarks/tools/build_deepswe_subset.py` refreshes the metadata and reference scores without re-picking tasks. The previous 10-task suite (DeepSWE-10) turned out to be saturated; its list is kept in `benchmarks/deepswe10_subset.json` so old results stay readable, and its results are saved under a different key so the two never mix.
 
 > **The model's code runs inside Docker containers on your machine.** Pier isolates it from your files and the network (only the model server is reachable), but Docker is not a hard security boundary.
 
@@ -429,7 +434,7 @@ model-chat-cli/
     ├── arena.py         · Prompt comparison UI
     ├── stress_test.py   · Stress test dashboard + tool-bench summary
     ├── bench.py         · Accuracy benchmark dashboard + results
-    └── deepswe.py       · DeepSWE-10 setup checks, live task grid, summary
+    └── deepswe.py       · DeepSWE-BAR-6 setup checks, live task grid, summary
 ```
 
 ---
@@ -449,7 +454,7 @@ A stopped stress test still prints a summary of the requests that finished.
 |--------------------|--------|
 | `MODEL_CHAT_HOSTS` | Extra hosts to probe during scans, comma or space separated (for servers outside your /24 subnet) |
 | `MODEL_CHAT_DEBUG` | Also print log messages to the terminal (normally they only go to `logs/`) |
-| `MODEL_CHAT_PIER`  | Command used to run Pier for DeepSWE-10 (default `pier`), e.g. a fake Pier script for testing the UI without Docker |
+| `MODEL_CHAT_PIER`  | Command used to run Pier for DeepSWE-BAR-6 (default `pier`), e.g. a fake Pier script for testing the UI without Docker |
 
 ---
 
@@ -458,7 +463,7 @@ A stopped stress test still prints a summary of the requests that finished.
 - **Python** 3.10 +
 - **Terminal** with 256-color support (recommended: a true-color terminal)
 - **Dependencies:** `rich`, `httpx`, `prompt-toolkit`
-- **DeepSWE-10 only:** Docker, Git and Pier (`uv tool install datacurve-pier`). See [DeepSWE-10](#deepswe-10-agentic-coding)
+- **DeepSWE-BAR-6 only:** Docker, Git and Pier (`uv tool install datacurve-pier`). See [DeepSWE-BAR-6](#deepswe-bar-6-agentic-coding)
 
 ---
 

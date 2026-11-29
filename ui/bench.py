@@ -15,6 +15,7 @@ from rich.text import Text
 from benchmarks import ALL_BENCHMARKS
 from benchmarks.base import Benchmark, BenchSummary, ItemResult
 from benchmarks.datasets import DatasetError, load_cached
+from benchmarks.deepswe import load_subset as load_deepswe_subset
 from benchmarks.runner import (THINKING_TOKEN_FACTOR, load_items, previous_runs,
                                run_bench, save_run)
 from client import ModelClient
@@ -113,9 +114,11 @@ class BenchView:
             cached = " [status.ok](cached)[/status.ok]" if load_cached(cls.key) is not None else ""
             self.console.print(format_menu_item(str(i), f"{cls.name}{cached}", cls.description))
         self.console.print(format_menu_item("A", "All of the above"))
+        subset = load_deepswe_subset()
         self.console.print(format_menu_item(
-            "D", "DeepSWE-10 [chrome](agentic coding \u00b7 hours \u00b7 Docker)[/chrome]",
-            "10 fixed DeepSWE tasks solved by mini-swe-agent in sandboxes, graded by hidden tests"))
+            "D", f"{subset['name']} [chrome](agentic coding \u00b7 hours \u00b7 Docker)[/chrome]",
+            f"{len(subset['tasks'])} fixed DeepSWE tasks solved by mini-swe-agent in sandboxes, "
+            "graded by hidden tests"))
         self.console.print("  [chrome]Q.[/chrome] Cancel\n")
 
         while True:

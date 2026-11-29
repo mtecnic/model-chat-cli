@@ -1,4 +1,4 @@
-"""DeepSWE-10 subset file checks."""
+"""DeepSWE subset file (BAR-6) and runner checks."""
 import json
 import tomllib
 from pathlib import Path
@@ -10,14 +10,26 @@ SUBSET = json.loads((ROOT / "benchmarks" / "deepswe_subset.json").read_text())
 CHECKOUT = Path.home() / ".model_chat_bench" / "deepswe"
 
 
+BAR6 = ["awilix-async-container-initialization", "tomlkit-toml-table-converters",
+        "kcp-go-multiplexed-kcp-streams", "vulture-persistent-analysis-cache",
+        "termenv-preserve-ansi-resets", "obsidian-linter-auto-table-of-contents"]
+
+
 def test_subset_shape():
     tasks = SUBSET["tasks"]
-    assert len(tasks) == 10
-    assert len({t["id"] for t in tasks}) == 10
-    assert len({t["repository"] for t in tasks}) == 10  # one task per project
+    assert [t["id"] for t in tasks] == BAR6  # FROZEN: never swap tasks
+    assert SUBSET["name"] == "DeepSWE-BAR-6" and SUBSET["key"] == "deepswe_bar6"
+    assert len({t["repository"] for t in tasks}) == len(tasks)  # one task per project
+    assert [t["role"] for t in tasks].count("hard") == 2
+    assert all(0 <= t["top5_model_avg"] <= 1 for t in tasks)
     assert len(SUBSET["deepswe_commit"]) == 40
     ref = SUBSET["reference"]["models"]
     assert ref and all(0 <= m["subset_pct"] <= 100 and 0 <= m["full_pct"] <= 100 for m in ref)
+
+
+def test_old_deepswe10_subset_kept():
+    old = json.loads((ROOT / "benchmarks" / "deepswe10_subset.json").read_text())
+    assert old["name"] == "DeepSWE-10" and len(old["tasks"]) == 10
 
 
 @pytest.mark.skipif(not (CHECKOUT / "tasks").exists(), reason="DeepSWE checkout not present")
@@ -33,6 +45,7 @@ def test_subset_matches_checkout():
 # --------------------------------------------------------------------------- #
 import asyncio
 import os
+import re
 import signal
 import sys
 import textwrap
@@ -52,6 +65,32 @@ def test_scan_fixture_jobs():
     assert nop[0].status == "failed" and nop[0].f2p == "0/24"
     items = ds.to_item_results(oracle + nop)
     assert [i.status for i in items] == ["correct", "pending", "wrong"]
+    # binary reward 0, but the patch broke nothing: partial credit survives
+    assert oracle[0].partial == 1.0 and abs(nop[0].partial - 0.9248) < 1e-3
+    assert [i.partial for i in items][0] == 1.0 and items[1].partial is None
+
+
+def test_partial_from_reward_file_and_summary(tmp_path):
+    from benchmarks.base import BenchSummary
+    d = _trial(tmp_path, "t__1")
+    (d / "result.json").write_text(json.dumps(
+        {"verifier_result": {"rewards": {"reward": 0, "f2p_total": 4, "f2p_passed": 3}}}))
+    (d / "verifier").mkdir()
+    (d / "verifier" / "reward.json").write_text(json.dumps({"reward": 0, "partial": 0.5}))
+    e = _trial(tmp_path, "t__2", task="x")
+    (e / "result.json").write_text(json.dumps({"exception_info": {"exception_type": "Boom"}}))
+    trials = [ds.read_trial(d), ds.read_trial(e)]
+    assert trials[0].partial == 0.5 and trials[0].f2p == "3/4" and trials[1].status == "error"
+    items = ds.to_item_results(trials)
+    assert [i.partial for i in items] == [0.5, 0.0]  # errors score 0
+    s = BenchSummary.from_results("deepswe_bar6", "m", 2, items, 1.0)
+    assert s.mean_partial == 0.25 and s.to_dict()["mean_partial"] == 0.25
+    assert "partial" in items[0].to_dict()
+
+
+def test_job_name_prefix():
+    assert re.fullmatch(r"\d{8}_\d{6}_bar6-org_model", ds.new_job_name("org/model", "bar6"))
+    assert re.fullmatch(r"\d{8}_\d{6}_m", ds.new_job_name("m"))
 
 
 def _trial(tmp, name, task=VULTURE):

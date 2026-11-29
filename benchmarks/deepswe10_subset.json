@@ -1,0 +1,239 @@
+{
+  "name": "DeepSWE-10",
+  "deepswe_repo": "https://github.com/datacurve-ai/deep-swe",
+  "deepswe_commit": "0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea",
+  "selection_rule": "Chosen 2026-11-27 from other models' results only (never the user's): GitHub repo <15 MB; 25-75% solve rate across all leaderboard models; 10-60% average among the 7 open-weight models with >=2 of them solving it; at most one task per project. Do not swap tasks after seeing your own results.",
+  "tasks": [
+    {
+      "id": "happy-dom-abort-pending-body-reads",
+      "title": "Abort pending body reads on shutdown",
+      "language": "typescript",
+      "repository": "capricorn86/happy-dom",
+      "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh7c2re7cvbseq7xz6samd1xr182y1dc-v1.1",
+      "community_solve_rate": 74.8,
+      "open_model_solve_rate": 57.1
+    },
+    {
+      "id": "sql-formatter-bigquery-pipe-formatting",
+      "title": "Format BigQuery pipe syntax queries correctly",
+      "language": "typescript",
+      "repository": "sql-formatter-org/sql-formatter",
+      "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh712k0bfwxew9fvg12k70g59n83pw33-v1.1",
+      "community_solve_rate": 61.9,
+      "open_model_solve_rate": 50
+    },
+    {
+      "id": "awilix-async-container-initialization",
+      "title": "Add dependency-aware async initialization to the container",
+      "language": "typescript",
+      "repository": "jeffijoe/awilix",
+      "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh70bg8gy4xks4eyh1s71ecmk9822p9c-v1.1",
+      "community_solve_rate": 35.2,
+      "open_model_solve_rate": 42.9
+    },
+    {
+      "id": "ofetch-per-origin-circuit-breaker",
+      "title": "Add a per-origin circuit breaker to ofetch",
+      "language": "typescript",
+      "repository": "unjs/ofetch",
+      "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh7aq6h38q4e91mragyvr8cd3n82xxxr-v1.1",
+      "community_solve_rate": 63.0,
+      "open_model_solve_rate": 28.6
+    },
+    {
+      "id": "returns-validated-error-accumulation",
+      "title": "Add an error-accumulating Validated container",
+      "language": "python",
+      "repository": "dry-python/returns",
+      "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh754n098chwgtm24jakheqsw5833ec6-v1.1",
+      "community_solve_rate": 64.8,
+      "open_model_solve_rate": 28.6
+    },
+    {
+      "id": "vulture-persistent-analysis-cache",
+      "title": "Add a persistent analysis cache to Vulture",
+      "language": "python",
+      "repository": "jendrikseipp/vulture",
+      "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh7992s6336c7yhv34x198jqy182zpmt-v1.1",
+      "community_solve_rate": 55.2,
+      "open_model_solve_rate": 25
+    },
+    {
+      "id": "tomlkit-toml-table-converters",
+      "title": "Add bidirectional TOML table converters",
+      "language": "python",
+      "repository": "python-poetry/tomlkit",
+      "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh7ezsk4ze1jyjta967ypwnxhh83etpm-v1.1",
+      "community_solve_rate": 46.2,
+      "open_model_solve_rate": 17.9
+    },
+    {
+      "id": "ytt-jsonpath-query-api",
+      "title": "Add JSONPath query APIs to orderedmap and Starlark modules",
+      "language": "go",
+      "repository": "carvel-dev/ytt",
+      "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh77w0w2z8qs6m904k2hs9eg058325j8-v1.1",
+      "community_solve_rate": 60.0,
+      "open_model_solve_rate": 25
+    },
+    {
+      "id": "geo-shapeindex-serialization",
+      "title": "Add ShapeIndex encoding and decoding",
+      "language": "go",
+      "repository": "golang/geo",
+      "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh74gd4v9cty7573mr6k7va39183ngrq-v1.1",
+      "community_solve_rate": 37.1,
+      "open_model_solve_rate": 17.9
+    },
+    {
+      "id": "kcp-go-multiplexed-kcp-streams",
+      "title": "Add multiplexed ordered streams over KCP",
+      "language": "go",
+      "repository": "xtaci/kcp-go",
+      "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh72w47mwm321wh9xj47vskc8d822e9t-v1.1",
+      "community_solve_rate": 31.8,
+      "open_model_solve_rate": 14.3
+    }
+  ],
+  "reference": {
+    "source": "https://phly95.github.io/deepswe-interactive-report/",
+    "note": "Unofficial community data, ~4 trials per model per task, fetched 2026-11-27. The subset is easier than the full 113 tasks.",
+    "models": [
+      {
+        "model": "gpt-5-5 (xhigh)",
+        "subset_pct": 95,
+        "full_pct": 69.9
+      },
+      {
+        "model": "gpt-5-5 (high)",
+        "subset_pct": 92.5,
+        "full_pct": 61.9
+      },
+      {
+        "model": "claude-opus-4-8 (max)",
+        "subset_pct": 70,
+        "full_pct": 58.2
+      },
+      {
+        "model": "claude-opus-4-8 (xhigh)",
+        "subset_pct": 67.5,
+        "full_pct": 57.7
+      },
+      {
+        "model": "gpt-5-4 (xhigh)",
+        "subset_pct": 75.3,
+        "full_pct": 55.5
+      },
+      {
+        "model": "claude-opus-4-7 (max)",
+        "subset_pct": 85.4,
+        "full_pct": 54.8
+      },
+      {
+        "model": "claude-opus-4-8 (high)",
+        "subset_pct": 67.5,
+        "full_pct": 50.7
+      },
+      {
+        "model": "gpt-5-5 (medium)",
+        "subset_pct": 82.5,
+        "full_pct": 48.0
+      },
+      {
+        "model": "claude-opus-4-8 (medium)",
+        "subset_pct": 70,
+        "full_pct": 47.3
+      },
+      {
+        "model": "claude-opus-4-7 (xhigh)",
+        "subset_pct": 80,
+        "full_pct": 44.7
+      },
+      {
+        "model": "claude-opus-4-7 (high)",
+        "subset_pct": 62.5,
+        "full_pct": 40.3
+      },
+      {
+        "model": "claude-opus-4-7 (medium)",
+        "subset_pct": 67.5,
+        "full_pct": 31.6
+      },
+      {
+        "model": "claude-sonnet-4-6 (high)",
+        "subset_pct": 59.3,
+        "full_pct": 31.4
+      },
+      {
+        "model": "gemini-3-5-flash (medium)",
+        "subset_pct": 50,
+        "full_pct": 28.3
+      },
+      {
+        "model": "claude-opus-4-6 (max)",
+        "subset_pct": 41.8,
+        "full_pct": 26.6
+      },
+      {
+        "model": "gpt-5-4-mini (xhigh)",
+        "subset_pct": 41.1,
+        "full_pct": 24.2
+      },
+      {
+        "model": "kimi-k2-6",
+        "subset_pct": 62.5,
+        "full_pct": 23.9
+      },
+      {
+        "model": "mimo-v2-5-pro",
+        "subset_pct": 32.5,
+        "full_pct": 19.5
+      },
+      {
+        "model": "glm-5-1",
+        "subset_pct": 65,
+        "full_pct": 17.5
+      },
+      {
+        "model": "grok-build-0-1",
+        "subset_pct": 35,
+        "full_pct": 13.1
+      },
+      {
+        "model": "gemini-3-1-pro-preview",
+        "subset_pct": 17.5,
+        "full_pct": 10.0
+      },
+      {
+        "model": "deepseek-v4-pro",
+        "subset_pct": 27.5,
+        "full_pct": 7.5
+      },
+      {
+        "model": "mimo-v2-5",
+        "subset_pct": 20,
+        "full_pct": 5.3
+      },
+      {
+        "model": "gemini-3-flash-preview",
+        "subset_pct": 20,
+        "full_pct": 5.2
+      },
+      {
+        "model": "qwen3-6-plus",
+        "subset_pct": 7.5,
+        "full_pct": 2.7
+      },
+      {
+        "model": "claude-haiku-4-5",
+        "subset_pct": 0,
+        "full_pct": 0.2
+      },
+      {
+        "model": "minimax-m2-7",
+        "subset_pct": 0,
+        "full_pct": 0.2
+      }
+    ]
+  }
+}

@@ -26,6 +26,7 @@ class ItemResult:
     completion_tokens: int = 0
     latency: float = 0.0
     ttft: float = 0.0
+    partial: Optional[float] = None  # 0..1 partial credit (DeepSWE: share of tests passing)
 
     @property
     def finished(self) -> bool:
@@ -37,6 +38,7 @@ class ItemResult:
             "extracted": self.extracted, "gold": self.gold, "reply": self.reply,
             "error": self.error, "completion_tokens": self.completion_tokens,
             "latency": round(self.latency, 3), "ttft": round(self.ttft, 3),
+            **({"partial": self.partial} if self.partial is not None else {}),
         }
 
 
@@ -65,6 +67,7 @@ class BenchSummary:
     avg_latency: float = 0.0
     wall_time: float = 0.0
     stopped_early: bool = False
+    mean_partial: Optional[float] = None  # set when results carry partial credit
 
     @property
     def accuracy(self) -> float:
@@ -80,6 +83,7 @@ class BenchSummary:
                      stopped_early: bool = False) -> "BenchSummary":
         done = [r for r in results if r.finished]
         ok = [r for r in done if r.status != "error"]
+        scored = [r for r in done if r.partial is not None]
         return cls(
             bench=bench, model=model, n_requested=n_requested,
             finished=len(done),
@@ -89,6 +93,7 @@ class BenchSummary:
             avg_completion_tokens=(sum(r.completion_tokens for r in ok) / len(ok)) if ok else 0.0,
             avg_latency=(sum(r.latency for r in ok) / len(ok)) if ok else 0.0,
             wall_time=wall_time, stopped_early=stopped_early,
+            mean_partial=(sum(r.partial for r in scored) / len(done)) if scored else None,
         )
 
     def to_dict(self) -> dict:
@@ -100,6 +105,7 @@ class BenchSummary:
             "avg_completion_tokens": self.avg_completion_tokens,
             "avg_latency": self.avg_latency, "wall_time": self.wall_time,
             "stopped_early": self.stopped_early,
+            **({"mean_partial": self.mean_partial} if self.mean_partial is not None else {}),
         }
 
 

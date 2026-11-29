@@ -1,10 +1,14 @@
-"""DeepSWE-10: a fixed 10-task subset of Datacurve's DeepSWE, run through Pier.
+"""DeepSWE-BAR-6: a frozen 6-task subset of Datacurve's DeepSWE, run through Pier.
+
+The task list, display name, save key and run-name prefix all come from
+deepswe_subset.json (the older DeepSWE-10 list is kept in deepswe10_subset.json
+for historical runs only).
 
 Pier (`uv tool install datacurve-pier`) runs mini-swe-agent inside each task's
 Docker sandbox, talking to the selected vLLM server, and grades the agent's
 patch with the task's hidden tests in a separate container.
 
-Things learned running Pier 0.3.1 by hand (see README "DeepSWE-10"):
+Things learned running Pier 0.3.1 by hand (see README "DeepSWE-BAR-6"):
   * A job is started from a JobConfig JSON: `pier run -c job.json -y -q`.
     Trials land in <jobs_dir>/<job_name>/<task>__<id>/; each finished trial
     writes result.json (agent_result, verifier_result.rewards, exception_info).
@@ -67,6 +71,7 @@ class TrialState:
     started: Optional[float] = None
     finished: Optional[float] = None
     reward: Optional[float] = None
+    partial: Optional[float] = None  # 0..1 share of tests passing (verifier "partial")
     f2p: Optional[str] = None  # "passed/total" of the target tests
     error: str = ""
     input_tokens: Optional[int] = None
@@ -113,6 +118,15 @@ def _last_step(log: Path) -> int:
     return int(steps[-1]) if steps else 0
 
 
+def _reward_file(trial_dir: Path) -> dict:
+    """verifier/reward.json (reward, f2p_*/p2p_* counts, partial), or {}."""
+    try:
+        data = json.loads((trial_dir / "verifier" / "reward.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def read_trial(trial_dir: Path) -> TrialState:
     """Current state of one trial directory."""
     st = TrialState(task=_task_of(trial_dir), trial=trial_dir.name)
@@ -136,9 +150,13 @@ def read_trial(trial_dir: Path) -> TrialState:
             st.input_tokens = agent.get("n_input_tokens")
             st.output_tokens = agent.get("n_output_tokens")
             rewards = ((r.get("verifier_result") or {}).get("rewards")) or {}
+            if "partial" not in rewards:
+                rewards = {**_reward_file(trial_dir), **rewards}
             if "f2p_total" in rewards:
                 st.f2p = f"{int(rewards.get('f2p_passed', 0))}/{int(rewards['f2p_total'])}"
             exc = r.get("exception_info") or {}
+            if "partial" in rewards:
+                st.partial = float(rewards["partial"])
             if "reward" in rewards:
                 st.reward = float(rewards["reward"])
                 st.status = "passed" if st.reward >= 1 else "failed"
@@ -179,14 +197,21 @@ def scan_job_dir(job_dir: Path, tasks: List[str], attempts: int = 1) -> List[Tri
 
 
 def to_item_results(trials: List[TrialState]) -> List[ItemResult]:
-    """Map trials onto the shared result type (reward 1 -> correct)."""
+    """Map trials onto the shared result type (reward 1 -> correct).
+
+    partial is the verifier's partial credit; without it, the binary reward;
+    an errored trial scores 0.
+    """
     status = {"passed": "correct", "failed": "wrong", "error": "error"}
     out = []
     for i, t in enumerate(trials):
+        partial = None
+        if t.done:
+            partial = t.partial if t.partial is not None else (t.reward or 0.0)
         out.append(ItemResult(
             index=i, item_id=f"deepswe/{t.task}", status=status.get(t.status, "pending"),
             extracted=t.f2p, gold="pass", error=t.error,
-            completion_tokens=t.output_tokens or 0, latency=t.elapsed()))
+            completion_tokens=t.output_tokens or 0, latency=t.elapsed(), partial=partial))
     return out
 
 
@@ -461,9 +486,10 @@ class DeepSWERun:
         return lines[-1][-200:] if lines else ""
 
 
-def new_job_name(model: str) -> str:
+def new_job_name(model: str, prefix: str = "") -> str:
+    """<timestamp>_<prefix>-<model>, e.g. 20261129_101500_bar6-qwen38-flash-next."""
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", model).strip("_")[:40] or "model"
-    return f"{datetime.now():%Y%m%d_%H%M%S}_{slug}"
+    return f"{datetime.now():%Y%m%d_%H%M%S}_{prefix + '-' if prefix else ''}{slug}"
 
 
 async def run_deepswe(server: dict, model: str, run: DeepSWERun, concurrency: int = 2,

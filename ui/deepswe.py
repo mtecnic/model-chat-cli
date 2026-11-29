@@ -1,4 +1,7 @@
-"""DeepSWE-10 view: agentic coding benchmark run through Pier + mini-swe-agent."""
+"""DeepSWE view (BAR-6 suite): agentic coding benchmark run through Pier + mini-swe-agent.
+
+Suite name, save key, run prefix and tasks all come from benchmarks/deepswe_subset.json.
+"""
 import asyncio
 import shlex
 import time
@@ -7,6 +10,7 @@ from typing import List
 from rich.console import Console
 from rich.layout import Layout
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
@@ -18,17 +22,12 @@ from benchmarks.runner import previous_runs, save_run
 from ui.components import CellGrid
 from ui.interrupt import run_interruptible
 
-BENCH_KEY = "deepswe10"
-
 _ICONS = {"queued": ("·", "chrome"), "building": ("○", "status.running"),
           "setup": ("○", "status.running"), "agent": ("●", "status.running"),
           "verifying": ("◎", "status.running"), "passed": ("✓", "status.ok"),
           "failed": ("✗", "status.warn"), "error": ("!", "status.error")}
 _PHASE = {"queued": "queued", "building": "building image", "setup": "installing agent",
           "verifying": "running tests"}
-
-OPEN_MODELS = {"deepseek-v4-pro", "glm-5-1", "kimi-k2-6", "minimax-m2-7", "mimo-v2-5",
-               "mimo-v2-5-pro", "qwen3-6-plus"}
 
 
 def _fmt_dur(seconds: float) -> str:
@@ -52,6 +51,8 @@ def _trial_cell(t: ds.TrialState) -> Text:
             text.append(t.error or "error", style="status.error")
         else:
             text.append(f"tests {t.f2p or '-'}", style=style)
+            if t.partial is not None and t.status == "failed":
+                text.append(f" ({t.partial:.2f})", style=style)
             text.append(f"  {t.steps} steps  {_fmt_dur(t.elapsed())}", style="metric.label")
     else:
         text.append(_PHASE.get(t.status, t.status), style="chrome")
@@ -67,12 +68,14 @@ class DeepSWEView:
         self.model = model
         self.subset = ds.load_subset()
         self.tasks = [t["id"] for t in self.subset["tasks"]]
+        self.name = self.subset["name"]
+        self.bench_key = self.subset["key"]
 
     async def run(self) -> None:
         c = self.console
         c.print(Panel(
-            "[accent.bold]DeepSWE-10[/accent.bold]  [chrome]agentic coding · 10 fixed tasks "
-            "from Datacurve's DeepSWE · Pier + mini-swe-agent[/chrome]",
+            f"[accent.bold]{self.name}[/accent.bold]  [chrome]agentic coding · "
+            f"{len(self.tasks)} fixed tasks from Datacurve's DeepSWE · Pier + mini-swe-agent[/chrome]",
             border_style="chrome.border", padding=(0, 1)))
 
         problems = await asyncio.to_thread(ds.preflight, self.server, self.model)
@@ -127,20 +130,20 @@ class DeepSWEView:
             "The model's code runs inside Docker containers. Keep this window open: "
             "Ctrl+C stops the run and keeps the finished tasks.",
             title="[status.warn]Long run[/status.warn]", border_style="status.warn"))
-        if not Confirm.ask("[prompt]Start DeepSWE-10?[/prompt]", default=True):
+        if not Confirm.ask(f"[prompt]Start {self.name}?[/prompt]", default=True):
             return
 
         await self._run_live(attempts, concurrency)
 
     async def _run_live(self, attempts: int, concurrency: int) -> None:
-        job_name = ds.new_job_name(self.model)
+        job_name = ds.new_job_name(self.model, self.subset.get("run_prefix", ""))
         run = ds.DeepSWERun(job_name=job_name, job_dir=ds.JOBS_DIR / job_name,
                             tasks=self.tasks, attempts=attempts)
         run.trials = ds.scan_job_dir(run.job_dir, self.tasks, attempts)
         layout = Layout()
         layout.split_column(Layout(name="header", size=3), Layout(name="main", ratio=1),
                             Layout(name="footer", size=6))
-        title = (f"[accent.bold]DeepSWE-10[/accent.bold]  [chrome]{self.model} · "
+        title = (f"[accent.bold]{self.name}[/accent.bold]  [chrome]{self.model} · "
                  f"{attempts} attempt(s) · {concurrency} at a time   (Ctrl+C to stop)[/chrome]")
         layout["header"].update(Panel(title, border_style="chrome.border"))
         start = time.monotonic()
@@ -205,19 +208,22 @@ class DeepSWEView:
                  concurrency: int) -> None:
         c = self.console
         items = ds.to_item_results(run.trials)
-        s = BenchSummary.from_results(BENCH_KEY, self.model, len(items), items, wall, stopped)
+        s = BenchSummary.from_results(self.bench_key, self.model, len(items), items, wall, stopped)
         if s.finished == 0:
             c.print("  [status.warn]No DeepSWE tasks finished.[/status.warn]")
             return
         lo, hi = s.ci
         langs = {t["id"]: t["language"] for t in self.subset["tasks"]}
+        roles = {t["id"]: t.get("role", "") for t in self.subset["tasks"]}
 
-        table = Table(title="[accent.bold]DeepSWE-10 — "
+        table = Table(title=f"[accent.bold]{self.name} — "
                       + ("Partial Results" if stopped else "Results") + "[/accent.bold]",
                       border_style="chrome.border")
         table.add_column("Task")
+        table.add_column("Role", style="chrome")
         table.add_column("Lang", style="chrome")
         table.add_column("Result", justify="center")
+        table.add_column("Partial", justify="right")
         table.add_column("Target tests", justify="right")
         table.add_column("Steps", justify="right")
         table.add_column("Time", justify="right")
@@ -225,12 +231,18 @@ class DeepSWEView:
             mine = [t for t in run.trials if t.task == task]
             marks = " ".join(_ICONS[t.status][0] if t.done else "·" for t in mine)
             done = [t for t in mine if t.done]
-            table.add_row(task, langs.get(task, ""), marks,
+            table.add_row(task, roles.get(task, ""), langs.get(task, ""), marks,
+                          ", ".join("-" if t.partial is None else f"{t.partial:.2f}" for t in done) or "-",
                           ", ".join(t.f2p or "-" for t in done) or "-",
                           ", ".join(str(t.steps) for t in done) or "-",
                           ", ".join(_fmt_dur(t.elapsed()) for t in done) or "-")
         c.print()
         c.print(table)
+        if s.mean_partial is not None:
+            c.print(Text.assemble(
+                ("  Suite score ", "chrome.header"), (f"{s.mean_partial:.2f}", "metric"),
+                (f"  (mean partial credit over {s.finished} trials; share of tests passing)",
+                 "chrome")))
         c.print(Text.assemble(
             ("  Pass rate ", "chrome.header"), (f"{100 * s.accuracy:.0f}%", "metric"),
             (f"  ({s.correct}/{s.finished} trials, 95% CI {100 * lo:.0f}–{100 * hi:.0f}%)", "chrome")))
@@ -241,22 +253,24 @@ class DeepSWEView:
 
         self._reference_table(100 * s.accuracy)
 
-        config = {"server": self.server.get("url"), "server_type": self.server.get("type"),
+        config = {"suite": self.name, "server": self.server.get("url"), "server_type": self.server.get("type"),
                   "attempts": attempts, "concurrency": concurrency, "job_dir": str(run.job_dir),
                   "pier_version": ds.pier_version(), "deepswe_commit": self.subset["deepswe_commit"],
                   "tasks": self.tasks}
         path = save_run(s, items, config)
-        prev = previous_runs(BENCH_KEY, self.model, limit=5, exclude=path)
+        prev = previous_runs(self.bench_key, self.model, limit=5, exclude=path)
         if prev:
             pt = Table(title="Previous runs (this model)", border_style="chrome.border",
                        title_style="chrome.header")
             pt.add_column("When", style="chrome")
             pt.add_column("Trials", justify="right")
             pt.add_column("Pass rate", justify="right")
+            pt.add_column("Score", justify="right")
             for r in prev:
                 ps = r.get("summary") or {}
+                mp = ps.get("mean_partial")
                 pt.add_row((r.get("saved_at") or "")[:16].replace("T", " "), str(ps.get("finished", "")),
-                           f"{100 * ps.get('accuracy', 0):.0f}%")
+                           f"{100 * ps.get('accuracy', 0):.0f}%", "-" if mp is None else f"{mp:.2f}")
             c.print()
             c.print(pt)
         c.print(Text(f"\n  Trajectories: pier view {shlex.quote(str(run.job_dir))}", style="chrome"))
@@ -264,22 +278,23 @@ class DeepSWEView:
     def _reference_table(self, mine_pct: float) -> None:
         ref = self.subset["reference"]
         models = ref["models"]
-        show = models[:4] + [m for m in models if m["model"] in OPEN_MODELS]
+        show = models[:4] + [m for m in models if m.get("open")]
         rows = sorted({m["model"]: m for m in show}.values(), key=lambda m: -m["subset_pct"])
-        t = Table(title="Same 10 tasks, leaderboard models", border_style="chrome.border",
+        n = len(self.tasks)
+        t = Table(title=f"Same {n} tasks, leaderboard models (pass rate)", border_style="chrome.border",
                   title_style="chrome.header")
         t.add_column("Model")
-        t.add_column("These 10", justify="right")
-        t.add_column("All 113", justify="right", style="chrome")
+        t.add_column(f"These {n}", justify="right")
+        t.add_column("All tasks", justify="right", style="chrome")
         placed = False
         for m in rows:
             if not placed and mine_pct >= m["subset_pct"]:
-                t.add_row(f"[accent.bold]▸ {self.model} (this run)[/accent.bold]",
+                t.add_row(f"[accent.bold]▸ {escape(self.model)} (this run)[/accent.bold]",
                           f"[metric]{mine_pct:.0f}%[/metric]", "-")
                 placed = True
-            t.add_row(m["model"], f"{m['subset_pct']:.0f}%", f"{m['full_pct']:.0f}%")
+            t.add_row(escape(m["model"]), f"{m['subset_pct']:.0f}%", f"{m['full_pct']:.0f}%")
         if not placed:
-            t.add_row(f"[accent.bold]▸ {self.model} (this run)[/accent.bold]",
+            t.add_row(f"[accent.bold]▸ {escape(self.model)} (this run)[/accent.bold]",
                       f"[metric]{mine_pct:.0f}%[/metric]", "-")
         self.console.print()
         self.console.print(t)
