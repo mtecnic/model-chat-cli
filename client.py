@@ -258,6 +258,30 @@ def _normalize_tool_calls(raw_calls: list) -> list:
     return normalized
 
 
+def to_ollama_messages(messages: list) -> list:
+    """Convert OpenAI-style multimodal content (a list of text / image_url
+    parts) to Ollama's shape: text in `content`, base64 images in `images`.
+    Messages with plain string content pass through unchanged."""
+    out = []
+    for msg in messages:
+        content = msg.get("content")
+        if not isinstance(content, list):
+            out.append(msg)
+            continue
+        texts, images = [], []
+        for part in content:
+            if part.get("type") == "text":
+                texts.append(part.get("text", ""))
+            elif part.get("type") == "image_url":
+                url = (part.get("image_url") or {}).get("url", "")
+                images.append(url.split(",", 1)[1] if url.startswith("data:") else url)
+        new = {**msg, "content": "\n".join(texts)}
+        if images:
+            new["images"] = images
+        out.append(new)
+    return out
+
+
 class ModelClient:
     """Client for interacting with AI model servers."""
 
@@ -375,7 +399,8 @@ class ModelClient:
                 payload["max_tokens"] = max_tokens
             url, parser = f"{self.url}/v1/chat/completions", iter_openai_events
         else:
-            payload = {"model": self.model, "messages": messages, "stream": True}
+            payload = {"model": self.model, "messages": to_ollama_messages(messages),
+                       "stream": True}
             if max_tokens is not None:
                 payload["options"] = {"num_predict": max_tokens}
             url, parser = f"{self.url}/api/chat", iter_ollama_events

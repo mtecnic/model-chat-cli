@@ -40,8 +40,11 @@ def sample_items(bench: Benchmark, rows: List[dict], n: Optional[int], seed: int
 
 async def load_items(bench: Benchmark, n: Optional[int], seed: int,
                      progress=None) -> List[BenchItem]:
-    rows = await load_dataset(bench.key, bench.hf_dataset, bench.hf_config,
-                              bench.hf_split, progress)
+    if bench.local:
+        rows = bench.load_rows()
+    else:
+        rows = await load_dataset(bench.key, bench.hf_dataset, bench.hf_config,
+                                  bench.hf_split, progress)
     return sample_items(bench, rows, n, seed)
 
 
