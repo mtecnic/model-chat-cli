@@ -121,6 +121,12 @@ class Benchmark:
     hf_split: str = "test"
     max_tokens: int = 2048   # generation budget per question (CoT needs room)
     executes_code: bool = False
+    local: bool = False      # items ship with the repo (load_rows); no download
+    needs_vision: bool = False
+
+    def load_rows(self) -> List[dict]:
+        """Rows for a local benchmark (local = True)."""
+        raise NotImplementedError
 
     def to_item(self, row: dict, index: int) -> BenchItem:
         raise NotImplementedError

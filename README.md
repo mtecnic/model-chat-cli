@@ -55,7 +55,7 @@ That's it. The app scans your subnet, finds every model server, and drops you in
 │  ▶  Prompt Arena     │  System-prompt comparison with self-judging                 │
 │  ▶  Stress Testing   │  6 modes incl. realistic-user (Poisson) and tool bench      │
 │  ▶  Tool Bench       │  45 agentic tasks across 6 difficulty tiers                 │
-│  ▶  Benchmarks       │  GSM8K · MMLU-Pro · ARC-Challenge · HumanEval accuracy      │
+│  ▶  Benchmarks       │  GSM8K · MMLU-Pro · ARC · HumanEval · Vision-3 accuracy     │
 │  ▶  DeepSWE-BAR-6    │  Agentic coding: 6 real repo tasks in Docker sandboxes      │
 └──────────────────────┴─────────────────────────────────────────────────────────────┘
 ```
@@ -200,8 +200,9 @@ Standard question sets with automatic grading, so scores are comparable to publi
 | **MMLU-Pro** | 12,032 hard 10-option multiple-choice, 14 subjects | Letter extracted from "The answer is (X)" (zero-shot CoT) |
 | **ARC-Challenge** | 1,172 hard science multiple-choice | Letter match |
 | **HumanEval** | 164 Python functions | pass@1: the model's code is run against the unit tests |
+| **Vision-3** | 18 questions on 3 local images (needs a vision model) | Short answers matched against accepted/rejected patterns; one verbatim page transcription that must keep the page's typos |
 
-- Datasets download from Hugging Face on first use (no extra dependencies) and are cached in `~/.model_chat_bench/data/`.
+- Datasets download from Hugging Face on first use (no extra dependencies) and are cached in `~/.model_chat_bench/data/`. Vision-3 ships with the repo: images, ground-truth descriptions and questions are in `benchmarks/vision_data/` (add an image by dropping it into `images/` and adding items to `tasks.json`). "All" in the menu runs the text benchmarks only.
 - Pick a sample size (25 – 500 or all). The sample is seeded, so repeated runs ask the same questions. Results show accuracy with a 95% confidence interval, so small samples are not over-read.
 - Concurrency (1 – 16) and thinking on/off are configurable. With thinking on, the token budget is 4× larger.
 - Every run is saved to `~/.model_chat_bench/results/`. The summary compares the result with your previous runs of the same model.

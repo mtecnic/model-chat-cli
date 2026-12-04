@@ -1,4 +1,4 @@
-"""Accuracy benchmark view (/bench): GSM8K, MMLU-Pro, ARC-Challenge, HumanEval."""
+"""Accuracy benchmark view (/bench): GSM8K, MMLU-Pro, ARC-Challenge, HumanEval, Vision-3."""
 import time
 from pathlib import Path
 from typing import List, Optional
@@ -12,7 +12,7 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text
 
-from benchmarks import ALL_BENCHMARKS
+from benchmarks import ALL_BENCHMARKS, TEXT_BENCHMARKS
 from benchmarks.base import Benchmark, BenchSummary, ItemResult
 from benchmarks.datasets import DatasetError, load_cached
 from benchmarks.deepswe import load_subset as load_deepswe_subset
@@ -125,9 +125,12 @@ class BenchView:
     def _select_benchmarks(self) -> List[Benchmark]:
         self.console.print("  [chrome.header]Benchmarks[/chrome.header]\n")
         for i, cls in enumerate(ALL_BENCHMARKS, 1):
-            cached = " [status.ok](cached)[/status.ok]" if load_cached(cls.key) is not None else ""
+            if cls.local:
+                cached = " [chrome](local · needs a vision model)[/chrome]" if cls.needs_vision else ""
+            else:
+                cached = " [status.ok](cached)[/status.ok]" if load_cached(cls.key) is not None else ""
             self.console.print(format_menu_item(str(i), f"{cls.name}{cached}", cls.description))
-        self.console.print(format_menu_item("A", "All of the above"))
+        self.console.print(format_menu_item("A", "All text benchmarks"))
         subset = load_deepswe_subset()
         self.console.print(format_menu_item(
             "D", f"{subset['name']} [chrome](agentic coding \u00b7 hours \u00b7 Docker)[/chrome]",
@@ -140,7 +143,7 @@ class BenchView:
             if raw == "q":
                 return []
             if raw == "a":
-                return [cls() for cls in ALL_BENCHMARKS]
+                return [cls() for cls in TEXT_BENCHMARKS]
             if raw == "d":
                 return ["deepswe"]
             try:
@@ -180,7 +183,7 @@ class BenchView:
     # ------------------------------------------------------------------ #
     async def _load(self, bench: Benchmark, n, seed):
         """Load (download on first use) and sample the dataset."""
-        if load_cached(bench.key) is not None:
+        if bench.local or load_cached(bench.key) is not None:
             return await load_items(bench, n, seed)
 
         progress = Progress(TextColumn("  [accent]Downloading {task.description}[/accent]"),
