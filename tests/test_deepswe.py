@@ -314,3 +314,17 @@ def test_probe_server_rejects_tools():
     err = ModelServerError('"auto" tool choice requires --enable-auto-tool-choice', status=400)
     problem, fake = _probe([err])
     assert "--enable-auto-tool-choice" in problem and fake.calls == 1
+
+
+def test_job_config_passes_effort_as_extra_body():
+    yaml = pytest.importorskip("yaml")
+    server = {"url": "http://h:8000", "type": "openai"}
+    body = {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "high"},
+            "reasoning_effort": "high"}
+    cfg = ds.build_job_config(server, "m", "j", [VULTURE], attempts=1, concurrency=1,
+                              extra_body=body)
+    parsed = yaml.safe_load(cfg["agents"][0]["kwargs"]["config_yaml"])
+    assert parsed["model"]["model_kwargs"]["extra_body"] == body
+    assert parsed["model"]["model_kwargs"]["api_base"] == "http://h:8000/v1"
+    plain = ds.build_job_config(server, "m", "j", [VULTURE], attempts=1, concurrency=1)
+    assert "extra_body" not in plain["agents"][0]["kwargs"]["config_yaml"]

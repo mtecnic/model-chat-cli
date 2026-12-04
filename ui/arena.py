@@ -20,15 +20,16 @@ from prompt_arena import (
     ArenaStats,
     TEST_QUESTIONS,
 )
-from ui.components import format_menu_item
+from ui.components import ask_effort, format_menu_item
 from ui.interrupt import run_interruptible
 
 
 class ArenaView:
     """Handle arena interface and visualization."""
 
-    def __init__(self, console: Console, server: dict, model: str):
+    def __init__(self, console: Console, server: dict, model: str, effort: str = "off"):
         self.console = console
+        self.effort = effort
         self.server = server
         self.model = model
         self.arena = PromptArena(server, model)
@@ -49,6 +50,9 @@ class ArenaView:
         mode = self._select_mode()
         if mode is None:
             return "back"
+        # Every system prompt answers at the same effort, so only the prompt varies
+        self.effort = self.arena.effort = ask_effort(self.effort)
+        self.console.print()
 
         if mode == 1:
             await self._run_single_question_mode()

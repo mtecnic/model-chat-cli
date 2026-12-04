@@ -36,6 +36,9 @@ class ModelChatCLI:
         self.state = AppState.DISCOVERY
         self.selected_server = None
         self.selected_model = None
+        # Reasoning effort shared by chat and every wizard, so a setting made
+        # in one carries over (and comparisons run at a known effort).
+        self.effort = "off"
 
     async def run(self):
         """Run the main application loop."""
@@ -82,10 +85,12 @@ class ModelChatCLI:
 
     async def _chat_mode(self):
         """Handle chat mode - interact with selected model."""
-        chat = ChatView(self.console, self.selected_server, self.selected_model)
+        chat = ChatView(self.console, self.selected_server, self.selected_model,
+            effort=self.effort)
 
         try:
             result = await chat.run()
+            self.effort = chat.effort
 
             if result == "switch":
                 self.state = AppState.DISCOVERY
@@ -106,10 +111,12 @@ class ModelChatCLI:
 
     async def _stress_test_mode(self):
         """Handle stress test mode - load test the selected model."""
-        stress_test = StressTestView(self.console, self.selected_server, self.selected_model)
+        stress_test = StressTestView(self.console, self.selected_server, self.selected_model,
+            effort=self.effort)
 
         try:
             result = await stress_test.run()
+            self.effort = stress_test.effort
 
             if result == "back":
                 self.state = AppState.CHAT
@@ -122,10 +129,12 @@ class ModelChatCLI:
 
     async def _prompt_arena_mode(self):
         """Handle prompt arena mode - compare system prompts."""
-        arena = ArenaView(self.console, self.selected_server, self.selected_model)
+        arena = ArenaView(self.console, self.selected_server, self.selected_model,
+            effort=self.effort)
 
         try:
             result = await arena.run()
+            self.effort = arena.effort
 
             if result == "back":
                 self.state = AppState.CHAT
@@ -138,10 +147,12 @@ class ModelChatCLI:
 
     async def _arena_mode(self):
         """Handle multi-server arena mode - compare models side by side."""
-        arena = MultiArenaView(self.console, self.selected_server, self.selected_model)
+        arena = MultiArenaView(self.console, self.selected_server, self.selected_model,
+            effort=self.effort)
 
         try:
             result = await arena.run()
+            self.effort = arena.effort
 
             if result == "back":
                 self.state = AppState.CHAT
@@ -154,10 +165,12 @@ class ModelChatCLI:
 
     async def _bench_mode(self):
         """Handle benchmark mode - accuracy evals (GSM8K, MMLU-Pro, ...)."""
-        bench = BenchView(self.console, self.selected_server, self.selected_model)
+        bench = BenchView(self.console, self.selected_server, self.selected_model,
+            effort=self.effort)
 
         try:
             result = await bench.run()
+            self.effort = bench.effort
             self.state = AppState.CHAT if result == "back" else AppState.QUIT
         except (KeyboardInterrupt, EOFError):
             # Ctrl+C at a menu prompt; running operations handle their own cancel

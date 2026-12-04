@@ -17,7 +17,8 @@ from rich.prompt import Prompt, IntPrompt
 
 from client import ModelClient
 from scanner import load_cache
-from ui.components import format_stats_line, format_menu_item, estimate_tokens, _model_label
+from ui.components import (format_stats_line, format_menu_item, estimate_tokens, _model_label,
+                           ask_effort, effort_label)
 from ui.interrupt import run_interruptible
 
 
@@ -147,8 +148,13 @@ Reply with ONLY valid JSON, no other text."""
 class MultiArenaView:
     """Compare multiple models by streaming the same prompt side by side."""
 
-    def __init__(self, console: Console, selected_server: dict, selected_model: str):
+    def __init__(self, console: Console, selected_server: dict, selected_model: str,
+                 effort: str = "off"):
         self.console = console
+        # Same reasoning effort for every model so the comparison is fair;
+        # one client per model keeps each one's learned level fallback.
+        self.effort = effort
+        self._clients: Dict[int, ModelClient] = {}
         self.selected_server = selected_server
         self.selected_model = selected_model
 
@@ -320,6 +326,38 @@ class MultiArenaView:
             self.console.print("  [status.ok]Blind mode ON — identities hidden until reveal.[/status.ok]")
             self._shuffle_blind()
         self.console.print()
+
+        # Reasoning effort
+        self.effort = ask_effort(self.effort)
+        await self._probe_efforts()
+        self.console.print()
+
+    def _client(self, idx: int) -> ModelClient:
+        if idx not in self._clients:
+            server, model = self.models[idx]
+            self._clients[idx] = ModelClient(server, model)
+        return self._clients[idx]
+
+    def _effort_for(self, idx: int) -> str:
+        return effort_label(self.effort, self._client(idx).effective_effort(self.effort))
+
+    async def _probe_efforts(self):
+        """Learn each model's level up front and say where one differs, so a
+        side-by-side isn't silently comparing different effort levels."""
+        if self.effort in ("off", "on"):
+            return
+        results = await asyncio.gather(
+            *(self._client(i).probe_effort(self.effort) for i in range(len(self.models))),
+            return_exceptions=True)
+        for i, r in enumerate(results):
+            label = self._effort_for(i)
+            name = self._get_display_label(i)   # respects blind mode
+            if isinstance(r, Exception):
+                self.console.print(Text(f"  {name}: effort check failed ({r})",
+                                        style="status.warn"))
+            elif label != self.effort:
+                self.console.print(f"  [chrome]{name}: no '{self.effort}' level, "
+                                   f"runs at {label.split('→')[1]}[/chrome]")
 
     def _shuffle_blind(self):
         """Create shuffled blind labels."""
@@ -728,8 +766,7 @@ Score each response 1-10 and pick a winner. Reply with ONLY this JSON:
         clients: List[Optional[ModelClient]] = [None] * n
 
         async def stream_one(idx: int):
-            server, model = self.models[idx]
-            client = ModelClient(server, model)
+            client = self._client(idx)
             clients[idx] = client
             messages = []
             if self.system_prompt:
@@ -738,7 +775,7 @@ Score each response 1-10 and pick a winner. Reply with ONLY this JSON:
             start_times[idx] = time.time()
             try:
                 first_chunk = True
-                async for chunk in client.chat_stream(prompt, messages):
+                async for chunk in client.chat_stream(prompt, messages, effort=self.effort):
                     if first_chunk:
                         ttfts[idx] = time.time() - start_times[idx]
                         first_chunk = False
@@ -1045,6 +1082,12 @@ Score each response 1-10 and pick a winner. Reply with ONLY this JSON:
 
                 if self.system_prompt:
                     f.write(f"**System Prompt:** {self.system_prompt}\n\n")
+                f.write(f"**Reasoning effort:** {self.effort}")
+                swapped = [f"{self.labels[i]}: {self._effort_for(i)}"
+                           for i in range(len(self.models)) if self._effort_for(i) != self.effort]
+                if swapped:
+                    f.write(f" ({'; '.join(swapped)})")
+                f.write("\n\n")
 
                 # Scores
                 f.write("## Scores\n\n")

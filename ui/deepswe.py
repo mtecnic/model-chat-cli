@@ -19,7 +19,8 @@ from rich.text import Text
 from benchmarks import deepswe as ds
 from benchmarks.base import BenchSummary
 from benchmarks.runner import previous_runs, save_run
-from ui.components import CellGrid
+from client import ModelClient
+from ui.components import CellGrid, ask_effort, effort_label
 from ui.interrupt import run_interruptible
 
 _ICONS = {"queued": ("·", "chrome"), "building": ("○", "status.running"),
@@ -62,8 +63,10 @@ def _trial_cell(t: ds.TrialState) -> Text:
 
 
 class DeepSWEView:
-    def __init__(self, console: Console, server: dict, model: str):
+    def __init__(self, console: Console, server: dict, model: str, effort: str = "off"):
         self.console = console
+        self.effort = effort
+        self.client = ModelClient(server, model)
         self.server = server
         self.model = model
         self.subset = ds.load_subset()
@@ -119,6 +122,15 @@ class DeepSWEView:
         attempts = int(Prompt.ask("[prompt]Attempts per task[/prompt]", choices=["1", "3"], default="1"))
         concurrency = int(Prompt.ask("[prompt]Tasks at a time[/prompt]", choices=["1", "2", "3"],
                                      default="2"))
+        self.effort = ask_effort(self.effort)
+        try:
+            used = await self.client.probe_effort(self.effort)
+        except Exception as e:
+            c.print(Text(f"  Server error: {type(e).__name__}: {e}", style="status.error"))
+            return
+        if effort_label(self.effort, used) != self.effort:
+            c.print(f"  [chrome]Effort '{self.effort}' isn't supported by this model; "
+                    f"the agent runs at '{used or 'on'}'.[/chrome]")
         n = len(self.tasks) * attempts
         lo, hi = n * 30 / concurrency / 60, n * 90 / concurrency / 60
         free = ds.docker_free_gb()
@@ -138,13 +150,15 @@ class DeepSWEView:
     async def _run_live(self, attempts: int, concurrency: int) -> None:
         job_name = ds.new_job_name(self.model, self.subset.get("run_prefix", ""))
         run = ds.DeepSWERun(job_name=job_name, job_dir=ds.JOBS_DIR / job_name,
-                            tasks=self.tasks, attempts=attempts)
+                            tasks=self.tasks, attempts=attempts,
+                            extra_body=self.client.effort_body(self.effort) or None)
         run.trials = ds.scan_job_dir(run.job_dir, self.tasks, attempts)
         layout = Layout()
         layout.split_column(Layout(name="header", size=3), Layout(name="main", ratio=1),
                             Layout(name="footer", size=6))
         title = (f"[accent.bold]{self.name}[/accent.bold]  [chrome]{self.model} · "
-                 f"{attempts} attempt(s) · {concurrency} at a time   (Ctrl+C to stop)[/chrome]")
+                 f"{attempts} attempt(s) · {concurrency} at a time · effort {self._effort_label()}"
+                 "   (Ctrl+C to stop)[/chrome]")
         layout["header"].update(Panel(title, border_style="chrome.border"))
         start = time.monotonic()
 
@@ -179,6 +193,9 @@ class DeepSWEView:
                                     f"see {run.log_path}", style="status.warn"))
         self._summary(run, time.monotonic() - start, interrupted or run.stopped or error is not None,
                       attempts, concurrency)
+
+    def _effort_label(self) -> str:
+        return effort_label(self.effort, self.client.effective_effort(self.effort))
 
     @staticmethod
     def _stats(trials, run, elapsed) -> Panel:
@@ -255,6 +272,8 @@ class DeepSWEView:
 
         config = {"suite": self.name, "server": self.server.get("url"), "server_type": self.server.get("type"),
                   "attempts": attempts, "concurrency": concurrency, "job_dir": str(run.job_dir),
+                  "thinking": self.effort != "off", "effort": self.effort,
+                  "effort_used": self.client.effective_effort(self.effort),
                   "pier_version": ds.pier_version(), "deepswe_commit": self.subset["deepswe_commit"],
                   "tasks": self.tasks}
         path = save_run(s, items, config)
@@ -266,11 +285,16 @@ class DeepSWEView:
             pt.add_column("Trials", justify="right")
             pt.add_column("Pass rate", justify="right")
             pt.add_column("Score", justify="right")
+            pt.add_column("Effort", justify="center")
             for r in prev:
-                ps = r.get("summary") or {}
+                ps, pc = r.get("summary") or {}, r.get("config") or {}
                 mp = ps.get("mean_partial")
+                # Runs before effort existed used the model's default
+                eff = (effort_label(pc["effort"], pc.get("effort_used"))
+                       if "effort" in pc else "default")
                 pt.add_row((r.get("saved_at") or "")[:16].replace("T", " "), str(ps.get("finished", "")),
-                           f"{100 * ps.get('accuracy', 0):.0f}%", "-" if mp is None else f"{mp:.2f}")
+                           f"{100 * ps.get('accuracy', 0):.0f}%", "-" if mp is None else f"{mp:.2f}",
+                           eff)
             c.print()
             c.print(pt)
         c.print(Text(f"\n  Trajectories: pier view {shlex.quote(str(run.job_dir))}", style="chrome"))

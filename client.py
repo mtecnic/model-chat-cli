@@ -13,15 +13,47 @@ from dataclasses import dataclass
 from typing import AsyncGenerator, AsyncIterator, Dict, Optional, Tuple
 import httpx
 import json
+import re
 import time
 
 
 # One timeout policy for every request. `read` is the max gap between bytes,
 # so it must cover long prompt prefill on big models before the first token.
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0)
+# Request attempts when the server rejects optional fields one at a time.
+MAX_ATTEMPTS = 4
 
 REASONING = "reasoning"
 CONTENT = "content"
+
+# Reasoning effort. "off"/"on" only switch thinking; the graded levels are
+# sent as `reasoning_effort`, in vLLM's order (it accepts all six). Model
+# templates accept their own subsets (e.g. Qwen4: low/high/xhigh, gpt-oss:
+# low/medium/high), so a rejected level falls back to the nearest one the
+# server lists — see _effort_retry.
+EFFORT_LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
+EFFORT_CHOICES = ("off", "on") + EFFORT_LEVELS
+# Ollama's `think` only takes low/medium/high as strings.
+_OLLAMA_EFFORT = {"minimal": "low", "xhigh": "high", "max": "high"}
+
+
+def nearest_effort(level: str, allowed) -> Optional[str]:
+    """Closest level in `allowed` to `level`; ties go to the higher one."""
+    want = EFFORT_LEVELS.index(level)
+    options = [EFFORT_LEVELS.index(a) for a in allowed if a in EFFORT_LEVELS]
+    if not options:
+        return None
+    return EFFORT_LEVELS[min(options, key=lambda i: (abs(i - want), -i))]
+
+
+def _allowed_efforts(body: str) -> list:
+    """Levels named after 'expected' in an error, e.g. Qwen4's
+    'unsupported ... reasoning_effort "medium"; expected xhigh, high, low, or off'."""
+    lower = body.lower()
+    at = lower.find("expected")
+    if at < 0:
+        return []
+    return [w for w in re.findall(r"[a-z]+", lower[at:]) if w in EFFORT_LEVELS]
 
 
 class ModelServerError(Exception):
@@ -235,6 +267,23 @@ class ModelClient:
         self.url = server["url"]
         self.server_type = server["type"]
         self.last_metrics: ChatMetrics = ChatMetrics()  # populated by chat_stream
+        # Requested effort level -> level this server accepted (None: it takes
+        # no level, just thinking on). Learned from rejections, so only the
+        # first request at an unsupported level costs a retry.
+        self._effort_fallback: Dict[str, Optional[str]] = {}
+
+    def effective_effort(self, effort: Optional[str]) -> Optional[str]:
+        """The level actually sent for `effort` (None: no level is sent)."""
+        if effort not in EFFORT_LEVELS:
+            return None
+        return self._effort_fallback.get(effort, effort)
+
+    @staticmethod
+    def _resolve_thinking(enable_thinking: Optional[bool],
+                          effort: Optional[str]) -> Optional[bool]:
+        if effort is None:
+            return enable_thinking
+        return effort != "off"
 
     # ----------------------------------------------------------------- #
     # Streaming core
@@ -246,12 +295,74 @@ class ModelClient:
             messages.append({"role": "user", "content": message})
         return messages
 
+    def _apply_effort(self, payload: dict, enable_thinking: Optional[bool],
+                      effort: Optional[str]) -> None:
+        """Put the thinking switch / effort level into a request payload.
+
+        `effort` (one of EFFORT_CHOICES) overrides `enable_thinking`.
+        """
+        thinking = self._resolve_thinking(enable_thinking, effort)
+        if thinking is None:
+            return
+        level = self.effective_effort(effort) if thinking else None
+        if self.server_type == "openai":
+            # Thinking switch for templates that have one. Unused kwargs are
+            # ignored, so set every known spelling:
+            #   enable_thinking — Qwen3/3.5/4, GLM, Nemotron, Hunyuan
+            #   thinking        — DeepSeek V3.1+, Kimi, Granite
+            kwargs = {"enable_thinking": thinking, "thinking": thinking}
+            payload["chat_template_kwargs"] = kwargs
+            # Graded effort: vLLM's `reasoning_effort` (also forwarded to the
+            # template), and the template kwarg for servers such as llama.cpp
+            # that only pass kwargs through.
+            if level:
+                payload["reasoning_effort"] = level
+                kwargs["reasoning_effort"] = level
+        else:
+            # Ollama's switch is the top-level `think` field: a bool, or
+            # "low"/"medium"/"high" for models with effort levels (gpt-oss).
+            payload["think"] = _OLLAMA_EFFORT.get(level, level) if level else bool(thinking)
+
+    def _effort_retry(self, p: dict, body: str, effort: Optional[str]) -> bool:
+        """The server rejected a thinking/effort field: fix or strip it in
+        payload `p` and return True to retry. A rejected level falls back to
+        the nearest one the error lists (or none), remembered for later."""
+        if self.server_type == "openai":
+            kwargs = p.get("chat_template_kwargs") or {}
+            if "reasoning_effort" in p and "reasoning_effort" in body:
+                current = p["reasoning_effort"]
+                allowed = _allowed_efforts(body)
+                new = nearest_effort(current, allowed) if current not in allowed else None
+                self._effort_fallback[effort] = new
+                if new:
+                    p["reasoning_effort"] = kwargs["reasoning_effort"] = new
+                else:
+                    p.pop("reasoning_effort")
+                    kwargs.pop("reasoning_effort", None)
+                return True
+            if "chat_template_kwargs" in p and "chat_template_kwargs" in body:
+                p.pop("chat_template_kwargs")
+                return True
+            return False
+        if "think" in p and "think" in body.lower():
+            if isinstance(p["think"], str):
+                # No effort levels for this model: plain thinking on
+                self._effort_fallback[effort] = None
+                p["think"] = True
+            else:
+                # Non-thinking models reject `think` ("... does not support thinking")
+                p.pop("think")
+            return True
+        return False
+
     def _build_request(self, messages: list, enable_thinking: Optional[bool],
-                       max_tokens: Optional[int]):
+                       max_tokens: Optional[int], effort: Optional[str] = None):
         """Return (url, payload, parser, retry_rule) for this server type.
 
         retry_rule(payload, error_body) -> bool: if the server rejected an
-        optional field, strip it from payload and return True to retry once.
+        optional field, fix or strip it in payload and return True to retry.
+        Only fields the error names are touched — a 404 is usually an unknown
+        model and must surface, not be retried.
         """
         if self.server_type == "openai":
             payload = {
@@ -262,57 +373,63 @@ class ModelClient:
             }
             if max_tokens is not None:
                 payload["max_tokens"] = max_tokens
-            # Thinking toggle for models that support it (e.g. Qwen 3/3.5 on vLLM)
-            if enable_thinking is not None:
-                payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
-
-            def retry_rule(p: dict, body: str) -> bool:
-                # Only retry when the error actually names the field — a 404 is
-                # usually an unknown model and must surface, not be retried.
-                if "stream_options" in p and "stream_options" in body:
-                    p.pop("stream_options")
-                    return True
-                return False
-
-            return f"{self.url}/v1/chat/completions", payload, iter_openai_events, retry_rule
-
-        # Ollama
-        payload = {"model": self.model, "messages": messages, "stream": True}
-        if max_tokens is not None:
-            payload["options"] = {"num_predict": max_tokens}
-        # Ollama's thinking switch is the top-level `think` field
-        if enable_thinking is not None:
-            payload["think"] = bool(enable_thinking)
+            url, parser = f"{self.url}/v1/chat/completions", iter_openai_events
+        else:
+            payload = {"model": self.model, "messages": messages, "stream": True}
+            if max_tokens is not None:
+                payload["options"] = {"num_predict": max_tokens}
+            url, parser = f"{self.url}/api/chat", iter_ollama_events
+        self._apply_effort(payload, enable_thinking, effort)
 
         def retry_rule(p: dict, body: str) -> bool:
-            # Non-thinking models reject `think` ("... does not support thinking")
-            if "think" in p and "think" in body.lower():
-                p.pop("think")
+            if "stream_options" in p and "stream_options" in body:
+                p.pop("stream_options")
                 return True
-            return False
+            return self._effort_retry(p, body, effort)
 
-        return f"{self.url}/api/chat", payload, iter_ollama_events, retry_rule
+        return url, payload, parser, retry_rule
+
+    def effort_body(self, effort: Optional[str]) -> dict:
+        """Request-body fields for `effort` (after any learned fallback), for
+        callers that build their own requests (e.g. DeepSWE's agent harness)."""
+        body: dict = {}
+        self._apply_effort(body, None, effort)
+        return body
+
+    async def probe_effort(self, effort: Optional[str],
+                           http_client: Optional[httpx.AsyncClient] = None) -> Optional[str]:
+        """Send a 1-token request so a rejected level is learned up front.
+        For callers that can't retry themselves (e.g. an external agent
+        harness). Returns the level the server accepts (None: no level)."""
+        if effort in EFFORT_LEVELS and effort not in self._effort_fallback:
+            await self.chat_with_metrics("hi", max_tokens=1, effort=effort,
+                                         http_client=http_client)
+            self._effort_fallback.setdefault(effort, effort)   # accepted as-is
+        return self.effective_effort(effort)
 
     async def _stream_events(
         self, messages: list, metrics: ChatMetrics,
         enable_thinking: Optional[bool] = None,
         max_tokens: Optional[int] = None,
         http_client: Optional[httpx.AsyncClient] = None,
+        effort: Optional[str] = None,
     ) -> AsyncGenerator[Tuple[str, str], None]:
         """Stream (kind, text) events. Raises ModelServerError / httpx errors.
 
-        Retries at most once, and only when the server rejected an optional
-        field before streaming began. Network errors are never retried.
+        Retries only when the server rejected an optional field before
+        streaming began (a few times: e.g. effort level, then thinking
+        switch). Network errors are never retried.
         """
-        url, payload, parser, retry_rule = self._build_request(messages, enable_thinking, max_tokens)
+        url, payload, parser, retry_rule = self._build_request(
+            messages, enable_thinking, max_tokens, effort)
         request_start = time.monotonic()
 
         async with _http_session(http_client) as client:
-            for attempt in range(2):
+            for attempt in range(MAX_ATTEMPTS):
                 async with client.stream("POST", url, json=payload, timeout=DEFAULT_TIMEOUT) as response:
                     if response.status_code >= 400:
                         body = (await response.aread()).decode("utf-8", errors="ignore")
-                        if attempt == 0 and response.status_code < 500 and retry_rule(payload, body):
+                        if attempt < MAX_ATTEMPTS - 1 and response.status_code < 500 and retry_rule(payload, body):
                             continue
                         raise _http_error(response.status_code, body)
                     async for event in parser(response.aiter_bytes(), metrics, request_start):
@@ -321,7 +438,7 @@ class ModelClient:
 
     async def chat_stream(
         self, message: Optional[str], history: Optional[list] = None,
-        enable_thinking: Optional[bool] = None
+        enable_thinking: Optional[bool] = None, effort: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
         """Stream a reply as text, with reasoning wrapped in <think> tags.
 
@@ -330,18 +447,18 @@ class ModelClient:
         self.last_metrics = ChatMetrics()
         events = self._stream_events(
             self._build_messages(message, history), self.last_metrics,
-            enable_thinking=enable_thinking,
+            enable_thinking=enable_thinking, effort=effort,
         )
         async for text in wrap_think(events):
             yield text
 
     async def chat(
         self, message: Optional[str], history: Optional[list] = None,
-        enable_thinking: Optional[bool] = None
+        enable_thinking: Optional[bool] = None, effort: Optional[str] = None,
     ) -> str:
         """Send a chat message and return the full response."""
         parts = []
-        async for chunk in self.chat_stream(message, history, enable_thinking):
+        async for chunk in self.chat_stream(message, history, enable_thinking, effort=effort):
             parts.append(chunk)
         return "".join(parts)
 
@@ -349,7 +466,8 @@ class ModelClient:
         self, message: Optional[str], history: Optional[list] = None,
         max_tokens: Optional[int] = None,
         enable_thinking: Optional[bool] = None,
-        http_client: Optional[httpx.AsyncClient] = None
+        http_client: Optional[httpx.AsyncClient] = None,
+        effort: Optional[str] = None,
     ) -> Tuple[str, ChatMetrics]:
         """Send a chat message and return the full response with API metrics.
 
@@ -364,7 +482,7 @@ class ModelClient:
         events = self._stream_events(
             self._build_messages(message, history), metrics,
             enable_thinking=enable_thinking, max_tokens=max_tokens,
-            http_client=http_client,
+            http_client=http_client, effort=effort,
         )
         parts = []
         async for text in wrap_think(events):
@@ -422,6 +540,7 @@ class ModelClient:
         tools: list,
         max_tokens: Optional[int] = None,
         http_client: Optional[httpx.AsyncClient] = None,
+        effort: Optional[str] = None,
     ) -> Tuple[str, list, ChatMetrics]:
         """Non-streaming chat with tool support.
 
@@ -445,11 +564,18 @@ class ModelClient:
             if max_tokens is not None:
                 payload["options"] = {"num_predict": max_tokens}
 
+        self._apply_effort(payload, None, effort)
+
         request_start = time.monotonic()
         async with _http_session(http_client) as client:
-            r = await client.post(url, json=payload, timeout=DEFAULT_TIMEOUT)
-            if r.status_code >= 400:
-                raise _http_error(r.status_code, r.text)
+            for attempt in range(MAX_ATTEMPTS):
+                r = await client.post(url, json=payload, timeout=DEFAULT_TIMEOUT)
+                if r.status_code >= 400:
+                    if (attempt < MAX_ATTEMPTS - 1 and r.status_code < 500
+                            and self._effort_retry(payload, r.text, effort)):
+                        continue
+                    raise _http_error(r.status_code, r.text)
+                break
             body = r.json()
 
         metrics = ChatMetrics()

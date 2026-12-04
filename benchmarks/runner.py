@@ -16,6 +16,16 @@ from client import DEFAULT_TIMEOUT, ModelClient, ModelServerError
 from think_parser import strip_thinking
 
 THINKING_TOKEN_FACTOR = 4
+# The top effort levels think far longer; give them more room so answers
+# aren't cut off (a cut-off reply is usually scored wrong).
+HIGH_EFFORT_TOKEN_FACTOR = 8
+
+
+def token_budget(base: int, effort: Optional[str]) -> int:
+    """Per-question max_tokens for an effort setting (client.EFFORT_CHOICES)."""
+    if effort in (None, "off"):
+        return base
+    return base * (HIGH_EFFORT_TOKEN_FACTOR if effort in ("xhigh", "max") else THINKING_TOKEN_FACTOR)
 
 ResultCB = Optional[Callable[[ItemResult], Awaitable[None]]]
 
@@ -39,14 +49,18 @@ async def run_bench(bench: Benchmark, client: ModelClient, items: List[BenchItem
                     results: List[ItemResult], concurrency: int = 4,
                     enable_thinking: Optional[bool] = None,
                     callback: ResultCB = None,
-                    max_tokens: Optional[int] = None) -> List[ItemResult]:
+                    max_tokens: Optional[int] = None,
+                    effort: Optional[str] = None) -> List[ItemResult]:
     """Ask every item and grade it. Fills `results` in place (one per item) so a
     caller that cancels this coroutine still has everything that finished.
 
     max_tokens defaults to bench.max_tokens (x4 with thinking on, since
-    reasoning models spend most of their budget before answering)."""
+    reasoning models spend most of their budget before answering; x8 at
+    xhigh/max). `effort` (client.EFFORT_CHOICES) overrides enable_thinking."""
+    if effort is None and enable_thinking is not None:
+        effort = "on" if enable_thinking else "off"
     if max_tokens is None:
-        max_tokens = bench.max_tokens * (THINKING_TOKEN_FACTOR if enable_thinking else 1)
+        max_tokens = token_budget(bench.max_tokens, effort)
     results.clear()
     results.extend(ItemResult(index=i, item_id=it.id, gold=it.gold) for i, it in enumerate(items))
     sem = asyncio.Semaphore(max(1, concurrency))
@@ -64,7 +78,7 @@ async def run_bench(bench: Benchmark, client: ModelClient, items: List[BenchItem
                     msgs = bench.build_messages(item)
                     reply, metrics = await client.chat_with_metrics(
                         None, history=msgs, max_tokens=max_tokens,
-                        enable_thinking=enable_thinking, http_client=http)
+                        effort=effort, http_client=http)
                     r.latency = time.monotonic() - start
                     r.ttft = metrics.ttft
                     r.completion_tokens = metrics.completion_tokens

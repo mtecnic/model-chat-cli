@@ -16,10 +16,10 @@ from benchmarks import ALL_BENCHMARKS
 from benchmarks.base import Benchmark, BenchSummary, ItemResult
 from benchmarks.datasets import DatasetError, load_cached
 from benchmarks.deepswe import load_subset as load_deepswe_subset
-from benchmarks.runner import (THINKING_TOKEN_FACTOR, load_items, previous_runs,
+from benchmarks.runner import (token_budget, load_items, previous_runs,
                                run_bench, save_run)
 from client import ModelClient
-from ui.components import CellGrid, format_menu_item
+from ui.components import CellGrid, ask_effort, effort_label, format_menu_item
 from ui.interrupt import run_interruptible
 
 DEFAULT_SEED = 1234
@@ -48,15 +48,24 @@ def _item_cell(r: ItemResult) -> Text:
     return text
 
 
+def _run_effort(config: dict) -> str:
+    """Effort label for a saved run (older runs only stored thinking on/off)."""
+    effort = config.get("effort")
+    if effort is None:
+        return "on" if config.get("thinking") else "off"
+    return effort_label(effort, config.get("effort_used"))
+
+
 class BenchView:
     """Pick benchmarks, run them with a live dashboard, show scores."""
 
-    def __init__(self, console: Console, server: dict, model: str):
+    def __init__(self, console: Console, server: dict, model: str, effort: str = "off"):
         self.console = console
         self.server = server
         self.model = model
         self.client = ModelClient(server, model)
         self.code_exec_ok = False
+        self.effort = effort
 
     # ------------------------------------------------------------------ #
     # Menu
@@ -74,14 +83,19 @@ class BenchView:
             return "back"
         if benches == ["deepswe"]:
             from ui.deepswe import DeepSWEView
-            await DeepSWEView(self.console, self.server, self.model).run()
+            view = DeepSWEView(self.console, self.server, self.model, effort=self.effort)
+            await view.run()
+            self.effort = view.effort
             self._wait_for_enter()
             return "back"
         n = self._select_sample_size()
         concurrency = int(Prompt.ask("[prompt]Concurrent requests[/prompt]",
                                      choices=["1", "2", "4", "8", "16"], default="4"))
-        thinking = Confirm.ask("[prompt]Enable thinking/reasoning[/prompt]", default=False)
+        self.effort = effort = ask_effort(self.effort)
         seed = DEFAULT_SEED
+        if not await self._probe_effort(effort):
+            self._wait_for_enter()
+            return "back"
         self.console.print()
 
         summaries = []
@@ -89,7 +103,7 @@ class BenchView:
             if bench.executes_code and not self._confirm_code_exec():
                 self.console.print(f"  [chrome]Skipping {bench.name}.[/chrome]\n")
                 continue
-            summary, stopped = await self._run_one(bench, n, seed, concurrency, thinking)
+            summary, stopped = await self._run_one(bench, n, seed, concurrency, effort)
             if summary is not None:
                 summaries.append(summary)
             if stopped:
@@ -183,7 +197,20 @@ class BenchView:
             return None
         return items
 
-    async def _run_one(self, bench: Benchmark, n, seed, concurrency, thinking):
+    async def _probe_effort(self, effort: str) -> bool:
+        """Learn the server's level for `effort` once, before concurrent
+        questions would each hit the same rejection. False if unreachable."""
+        try:
+            used = await self.client.probe_effort(effort)
+        except Exception as e:
+            self.console.print(Text(f"  Server error: {type(e).__name__}: {e}", style="status.error"))
+            return False
+        if effort_label(effort, used) != effort:
+            self.console.print(f"  [chrome]Effort '{effort}' isn't supported by this model; "
+                               f"running at '{used or 'on'}'.[/chrome]")
+        return True
+
+    async def _run_one(self, bench: Benchmark, n, seed, concurrency, effort):
         """Run one benchmark. Returns (summary or None, stopped_by_user)."""
         try:
             items = await self._load(bench, n, seed)
@@ -206,14 +233,14 @@ class BenchView:
                 started.append(r)
             self._update_layout(layout, started, results, len(items), wall_start)
 
-        max_tokens = bench.max_tokens * (THINKING_TOKEN_FACTOR if thinking else 1)
+        max_tokens = token_budget(bench.max_tokens, effort)
         error = None
         try:
             with Live(layout, console=self.console, screen=True, refresh_per_second=4,
                       redirect_stdout=True, redirect_stderr=True):
                 _, interrupted = await run_interruptible(run_bench(
                     bench, self.client, items, results, concurrency=concurrency,
-                    enable_thinking=thinking, callback=on_result, max_tokens=max_tokens))
+                    effort=effort, callback=on_result, max_tokens=max_tokens))
         except Exception as e:
             interrupted, error = False, e
 
@@ -228,7 +255,9 @@ class BenchView:
             return None, interrupted
 
         config = {"server": self.server.get("url"), "server_type": self.server.get("type"),
-                  "n": n, "seed": seed, "concurrency": concurrency, "thinking": thinking,
+                  "n": n, "seed": seed, "concurrency": concurrency,
+                  "thinking": effort != "off", "effort": effort,
+                  "effort_used": self.client.effective_effort(effort),
                   "max_tokens": max_tokens}
         path = save_run(summary, results, config)
         self._print_summary(bench, summary, results, path, max_tokens)
@@ -308,6 +337,7 @@ class BenchView:
                           f"[chrome](cut off at {max_tokens} tokens, usually scored wrong)[/chrome]")
         table.add_row("Avg latency", f"{s.avg_latency:.1f}s")
         table.add_row("Wall time", f"{s.wall_time:.0f}s")
+        table.add_row("Effort", effort_label(self.effort, self.client.effective_effort(self.effort)))
         self.console.print()
         self.console.print(table)
         shown = str(path)
@@ -322,14 +352,14 @@ class BenchView:
                        title_style="chrome.header")
             pt.add_column("When", style="chrome")
             pt.add_column("n", justify="right")
-            pt.add_column("Think", justify="center")
+            pt.add_column("Effort", justify="center")
             pt.add_column("Accuracy", justify="right")
             pt.add_column("95% CI", justify="right", style="chrome")
             for run in prev:
                 ps, pc = run.get("summary") or {}, run.get("config") or {}
                 pt.add_row((run.get("saved_at") or "")[:16].replace("T", " "),
                            str(ps.get("finished", "")),
-                           "on" if pc.get("thinking") else "off",
+                           _run_effort(pc),
                            f"{100 * ps.get('accuracy', 0):.1f}%",
                            f"{100 * ps.get('ci_low', 0):.0f}–{100 * ps.get('ci_high', 0):.0f}")
             self.console.print()

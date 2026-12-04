@@ -102,6 +102,10 @@ With `/think` enabled, reasoning content renders in italics and the stats line b
   ↳ 234 tok · 412 think · 5.2s · 45.0 t/s · 320ms ttft
 ```
 
+`/effort <level>` sets how hard the model thinks: `off`, `on` (the model's default), or `minimal` · `low` · `medium` · `high` · `xhigh` · `max`. `/think` switches between off and the last level you picked. Each model supports its own levels (Qwen4 accepts low/high/xhigh, gpt-oss accepts low/medium/high). If the server rejects a level, the client switches to the nearest level the error lists and remembers it, so only the first request pays for the retry. The thinking switch is sent under every name templates use (`enable_thinking` for Qwen, GLM and Nemotron; `thinking` for DeepSeek V3.1+, Kimi and Granite), plus `reasoning_effort` for levels. On Ollama, levels go in `think`.
+
+The same setting is in every wizard: `/bench` (including DeepSWE), `/stress` (including the tool bench), `/arena` and `/promptarena` each ask for a **Reasoning effort**, and the default is whatever chat is using. Each model is checked before the run starts, and the wizard says when one runs at a fallback level (e.g. `max→xhigh`). Saved bench and stress results record both the requested and the actual level, so runs at different efforts can be told apart. At `xhigh`/`max`, bench questions get 8× the token budget instead of 4×, so long reasoning isn't cut off.
+
 ### Commands
 
 | Command         | Action                              |
@@ -113,6 +117,7 @@ With `/think` enabled, reasoning content renders in italics and the stats line b
 | `/history`      | Load a saved conversation           |
 | `/system`       | View / edit system prompt           |
 | `/think`        | Toggle reasoning mode               |
+| `/effort`       | Reasoning effort (off/on/low…max)   |
 | `/arena`        | Multi-model arena                   |
 | `/promptarena`  | System-prompt tournament            |
 | `/stress`       | Stress testing                      |

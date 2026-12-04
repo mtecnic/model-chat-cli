@@ -1865,6 +1865,7 @@ async def run_agent_loop(
     http_client: Optional[httpx.AsyncClient] = None,
     tools: Optional[List[Dict[str, Any]]] = None,
     executors: Optional[Dict[str, Callable[[dict], str]]] = None,
+    effort: Optional[str] = None,
 ) -> Trajectory:
     """Run a single agentic task. Returns the full Trajectory (always, even on error).
 
@@ -1885,6 +1886,7 @@ async def run_agent_loop(
         for it in range(task.max_iterations):
             content, tool_calls, _metrics = await client.chat_with_tools(
                 messages, active_tools, max_tokens=max_tokens, http_client=http_client,
+                effort=effort,
             )
             traj.iterations = it + 1
 
