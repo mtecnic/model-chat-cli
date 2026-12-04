@@ -231,19 +231,25 @@ Anchors are easy tasks that catch harness or API regressions; the canary is a ta
 **Requirements**
 
 - An OpenAI-compatible server (tested with vLLM) serving a model with **at least 64K context**. Ollama isn't supported because its default context window is too small for long agent runs.
-- Pier 0.3.1: `uv tool install datacurve-pier`
-- Docker, with your user in the `docker` group and **about 30 GB free**. Each task's images are deleted as soon as that task finishes.
+- Pier 0.3.1. You don't install it yourself: when Pier is missing, the app offers to run `benchmarks/tools/setup_deepswe.py`, which installs it into its own virtualenv in `~/.model_chat_bench/tools/pier/` (nothing system-wide; delete that folder to uninstall). A `pier` already on your PATH is used only if that folder doesn't exist.
+- Docker, with your user in the `docker` group and **about 30 GB free**. This is the one thing you install yourself, since it needs root. Each task's images are deleted as soon as that task finishes.
 - Git. The task repo is cloned once to `~/.model_chat_bench/deepswe/` and pinned to a fixed commit.
 
 - **Working tool calls.** The agent acts only by calling a `bash` tool. On vLLM, start the server with `--enable-auto-tool-choice` and the right `--tool-call-parser` for the model.
 
 The app checks all of these before it starts. For tool calling, it sends one test request and needs a real `bash` tool call back, not a command written as text.
 
+**Setting up ahead of time.** You can also run the setup script yourself. It installs Pier, clones the task repo, allows the given port through Pier's proxy, and checks Docker. It's safe to re-run, and `--force` reinstalls Pier:
+
+```bash
+python benchmarks/tools/setup_deepswe.py --port 8000
+```
+
 **Servers on ports other than 80/443.** Pier's proxy only allows ports 80 and 443. If your server is on another port, such as vLLM's default `:8000`, the app offers to patch Pier's proxy rule to allow that port. The patch still only lets the sandbox reach your model server. It keeps a backup next to the patched file, and you have to apply it again after upgrading Pier. You can also run it yourself:
 
 ```bash
-python benchmarks/tools/patch_pier_ports.py --check 8000   # is the port allowed?
-python benchmarks/tools/patch_pier_ports.py 8000           # allow it
+python benchmarks/tools/patch_pier_ports.py --pier ~/.model_chat_bench/tools/pier/bin/pier --check 8000   # is the port allowed?
+python benchmarks/tools/patch_pier_ports.py --pier ~/.model_chat_bench/tools/pier/bin/pier 8000           # allow it
 ```
 
 **Running it**
@@ -427,7 +433,7 @@ model-chat-cli/
 ├── benchmarks/          · Accuracy evals: dataset download/cache, runner,
 │                          GSM8K / MMLU-Pro / ARC / HumanEval graders, sandbox,
 │                          deepswe.py (Pier driver) + deepswe_subset.json,
-│                          tools/ (subset builder, Pier port patch)
+│                          tools/ (Pier setup, subset builder, port patch)
 ├── logger.py            · Centralized logging
 ├── storage/
 │   └── history.py       · Chat history persistence
@@ -460,7 +466,7 @@ A stopped stress test still prints a summary of the requests that finished.
 |--------------------|--------|
 | `MODEL_CHAT_HOSTS` | Extra hosts to probe during scans, comma or space separated (for servers outside your /24 subnet) |
 | `MODEL_CHAT_DEBUG` | Also print log messages to the terminal (normally they only go to `logs/`) |
-| `MODEL_CHAT_PIER`  | Command used to run Pier for DeepSWE-BAR-6 (default `pier`), e.g. a fake Pier script for testing the UI without Docker |
+| `MODEL_CHAT_PIER`  | Command used to run Pier for DeepSWE-BAR-6 (default: the app's own install, else `pier` on PATH), e.g. a fake Pier script for testing the UI without Docker |
 
 ---
 
@@ -469,7 +475,7 @@ A stopped stress test still prints a summary of the requests that finished.
 - **Python** 3.10 +
 - **Terminal** with 256-color support (recommended: a true-color terminal)
 - **Dependencies:** `rich`, `httpx`, `prompt-toolkit`
-- **DeepSWE-BAR-6 only:** Docker, Git and Pier (`uv tool install datacurve-pier`). See [DeepSWE-BAR-6](#deepswe-bar-6-agentic-coding)
+- **DeepSWE-BAR-6 only:** Docker and Git. Pier is installed for you into `~/.model_chat_bench/tools/pier/`. See [DeepSWE-BAR-6](#deepswe-bar-6-agentic-coding)
 
 ---
 

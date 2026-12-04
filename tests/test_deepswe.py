@@ -328,3 +328,18 @@ def test_job_config_passes_effort_as_extra_body():
     assert parsed["model"]["model_kwargs"]["api_base"] == "http://h:8000/v1"
     plain = ds.build_job_config(server, "m", "j", [VULTURE], attempts=1, concurrency=1)
     assert "extra_body" not in plain["agents"][0]["kwargs"]["config_yaml"]
+
+
+def test_resolve_pier_prefers_override_then_managed_then_path(monkeypatch, tmp_path):
+    from benchmarks import deepswe as ds
+    managed = tmp_path / "bin" / "pier"
+    monkeypatch.setattr(ds, "MANAGED_PIER", managed)
+    monkeypatch.delenv("MODEL_CHAT_PIER", raising=False)
+    assert ds.resolve_pier() == ["pier"]
+    assert ds.pier_env()["PATH"] == __import__("os").environ.get("PATH", "")
+    managed.parent.mkdir(parents=True)
+    managed.write_text("#!/bin/sh\n")
+    assert ds.resolve_pier() == [str(managed)]
+    assert ds.pier_env()["PATH"].startswith(str(managed.parent))
+    monkeypatch.setenv("MODEL_CHAT_PIER", "python fake_pier.py")
+    assert ds.resolve_pier() == ["python", "fake_pier.py"]

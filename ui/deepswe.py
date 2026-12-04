@@ -4,7 +4,10 @@ Suite name, save key, run prefix and tasks all come from benchmarks/deepswe_subs
 """
 import asyncio
 import shlex
+import subprocess
+import sys
 import time
+from pathlib import Path
 from typing import List
 
 from rich.console import Console
@@ -80,6 +83,9 @@ class DeepSWEView:
             f"[accent.bold]{self.name}[/accent.bold]  [chrome]agentic coding · "
             f"{len(self.tasks)} fixed tasks from Datacurve's DeepSWE · Pier + mini-swe-agent[/chrome]",
             border_style="chrome.border", padding=(0, 1)))
+
+        if ds.pier_version() is None and not await self._offer_setup():
+            return
 
         problems = await asyncio.to_thread(ds.preflight, self.server, self.model)
         if problems:
@@ -297,7 +303,27 @@ class DeepSWEView:
                            eff)
             c.print()
             c.print(pt)
-        c.print(Text(f"\n  Trajectories: pier view {shlex.quote(str(run.job_dir))}", style="chrome"))
+        c.print(Text(f"\n  Trajectories: {shlex.join(ds.resolve_pier() + ['view', str(run.job_dir)])}",
+                     style="chrome"))
+
+    async def _offer_setup(self) -> bool:
+        """Pier is missing: offer to run setup_deepswe.py. True to carry on
+        (preflight then reports anything still missing, such as Docker)."""
+        c = self.console
+        home = str(ds.PIER_HOME).replace(str(Path.home()), "~", 1)
+        c.print(Text(
+            f"\n  Pier isn't installed. The setup script installs Pier {ds.PIER_VERSION} into its "
+            f"own virtualenv in {home} (nothing system-wide), clones the task repo, and "
+            "allows this server's port through Pier's proxy. Docker must already be installed.",
+            style="status.warn"))
+        if not Confirm.ask("[prompt]Run the setup script now?[/prompt]", default=True):
+            return False
+        cmd = [sys.executable, str(ds.SETUP_TOOL), "--port", str(ds.server_port(self.server))]
+        await asyncio.to_thread(subprocess.run, cmd)
+        if ds.pier_version() is None:
+            c.print("  [status.error]Pier is still not installed; see the output above.[/status.error]")
+            return False
+        return True
 
     def _reference_table(self, mine_pct: float) -> None:
         ref = self.subset["reference"]

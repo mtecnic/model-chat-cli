@@ -6,7 +6,9 @@ a LAN vLLM server on :8000. This adds ports to `acl Safe_ports` in Pier's
 installed agent_setup.py. The host allowlist still limits the agent to the
 model server. Re-run after upgrading Pier.
 
-    python patch_pier_ports.py [--check] [PORT ...]
+    python patch_pier_ports.py [--check] [--pier PATH] [PORT ...]
+
+--pier names the pier executable (default: `pier` on PATH).
 """
 import re
 import shutil
@@ -17,8 +19,8 @@ from pathlib import Path
 MARK = "acl Safe_ports port 80 443"
 
 
-def find_agent_setup() -> Path:
-    pier = shutil.which("pier")
+def find_agent_setup(pier_cmd: str = "pier") -> Path:
+    pier = shutil.which(pier_cmd)
     if not pier:
         sys.exit("pier is not installed")
     py = Path(pier).resolve().parent / "python"
@@ -35,9 +37,17 @@ def allowed_ports(text: str) -> set:
 
 
 def main(argv):
+    argv = list(argv)
+    pier_cmd = "pier"
+    if "--pier" in argv:
+        i = argv.index("--pier")
+        if i + 1 >= len(argv):
+            sys.exit("--pier needs a path")
+        pier_cmd = argv[i + 1]
+        del argv[i:i + 2]
     check = "--check" in argv
     ports = [a for a in argv if a.isdigit()] or ["8000"]
-    path = find_agent_setup()
+    path = find_agent_setup(pier_cmd)
     text = path.read_text()
     have = allowed_ports(text)
     missing = [p for p in ports if p not in have]

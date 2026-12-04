@@ -4,9 +4,12 @@ The task list, display name, save key and run-name prefix all come from
 deepswe_subset.json (the older DeepSWE-10 list is kept in deepswe10_subset.json
 for historical runs only).
 
-Pier (`uv tool install datacurve-pier`) runs mini-swe-agent inside each task's
+Pier runs mini-swe-agent inside each task's
 Docker sandbox, talking to the selected vLLM server, and grades the agent's
-patch with the task's hidden tests in a separate container.
+patch with the task's hidden tests in a separate container. Pier is installed
+into a private virtualenv under ~/.model_chat_bench/tools/pier by
+benchmarks/tools/setup_deepswe.py (the app offers to run it); a `pier` on PATH
+is used only when that copy is absent.
 
 Things learned running Pier 0.3.1 by hand (see README "DeepSWE-BAR-6"):
   * A job is started from a JobConfig JSON: `pier run -c job.json -y -q`.
@@ -41,13 +44,37 @@ SUBSET_FILE = Path(__file__).with_name("deepswe_subset.json")
 CHECKOUT_DIR = BENCH_HOME / "deepswe"
 JOBS_DIR = BENCH_HOME / "deepswe_jobs"
 PATCH_TOOL = Path(__file__).with_name("tools") / "patch_pier_ports.py"
+SETUP_TOOL = Path(__file__).with_name("tools") / "setup_deepswe.py"
+# Pier lives in its own virtualenv here (see setup_deepswe.py). Pinned: the
+# port patch and the trial-dir parsing were written against this version.
+PIER_HOME = BENCH_HOME / "tools" / "pier"
+MANAGED_PIER = PIER_HOME / "bin" / "pier"
+PIER_VERSION = "0.3.1"
 
 MIN_CONTEXT = 64 * 1024
 MIN_DOCKER_FREE_GB = 30
 CLEANUP_HANG_S = 120
 POLL_S = 2.0
-# Override the Pier command (e.g. for testing the UI with a fake Pier)
-PIER_CMD = shlex.split(os.environ.get("MODEL_CHAT_PIER", "pier"))
+
+
+def resolve_pier() -> List[str]:
+    """The Pier command: $MODEL_CHAT_PIER (e.g. a fake Pier for testing the UI),
+    else the app-managed install, else `pier` on PATH."""
+    override = os.environ.get("MODEL_CHAT_PIER")
+    if override:
+        return shlex.split(override)
+    if MANAGED_PIER.exists():
+        return [str(MANAGED_PIER)]
+    return ["pier"]
+
+
+def pier_env() -> dict:
+    """Environment for running Pier: the managed venv's bin dir goes first on
+    PATH so anything Pier runs from its own install is found."""
+    env = os.environ.copy()
+    if MANAGED_PIER.exists():
+        env["PATH"] = f"{MANAGED_PIER.parent}{os.pathsep}{env.get('PATH', '')}"
+    return env
 STOP_GRACE_S = 60
 
 _STEP_RE = re.compile(r"mini-swe-agent \(step (\d+)")
@@ -223,10 +250,11 @@ def _run(cmd: List[str], timeout: float = 30) -> subprocess.CompletedProcess:
 
 
 def pier_version() -> Optional[str]:
-    if not shutil.which("pier"):
+    cmd = resolve_pier()
+    if not shutil.which(cmd[0]):
         return None
     try:
-        out = _run(["pier", "--version"]).stdout.strip()
+        out = _run(cmd + ["--version"]).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.search(r"\d+\.\d+\.\d+", out)
@@ -243,13 +271,14 @@ def ports_patch_ok(port: int) -> bool:
     if port in (80, 443):
         return True
     try:
-        return _run([sys.executable, str(PATCH_TOOL), "--check", str(port)]).returncode == 0
+        return _run([sys.executable, str(PATCH_TOOL), "--pier", resolve_pier()[0],
+                     "--check", str(port)]).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
 
 def apply_ports_patch(port: int) -> str:
-    out = _run([sys.executable, str(PATCH_TOOL), str(port)])
+    out = _run([sys.executable, str(PATCH_TOOL), "--pier", resolve_pier()[0], str(port)])
     return (out.stdout or out.stderr).strip()
 
 
@@ -281,7 +310,7 @@ def preflight(server: dict, model: str) -> List[str]:
         problems.append("DeepSWE needs an OpenAI-compatible server (vLLM). Ollama's default "
                         "context window is far too small for long agent runs.")
     if pier_version() is None:
-        problems.append("Pier is not installed: run `uv tool install datacurve-pier`.")
+        problems.append("Pier is not installed: run `python benchmarks/tools/setup_deepswe.py`.")
     try:
         ok = _run(["docker", "info", "--format", "{{.ServerVersion}}"]).returncode == 0
     except (OSError, subprocess.SubprocessError):
@@ -519,11 +548,11 @@ async def run_deepswe(server: dict, model: str, run: DeepSWERun, concurrency: in
     baseline = dangling_images() if cleanup_images else set()
     cleaned: set = set()
 
-    cmd = (pier_cmd or PIER_CMD) + ["run", "-c", str(config_path), "-y", "-q"]
+    cmd = (pier_cmd or resolve_pier()) + ["run", "-c", str(config_path), "-y", "-q"]
     with run.log_path.open("w") as log:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            start_new_session=True)  # own process group: TUI Ctrl+C doesn't reach it
+            env=pier_env(), start_new_session=True)  # own process group: TUI Ctrl+C doesn't reach it
 
     async def refresh():
         run.trials = scan_job_dir(run.job_dir, run.tasks, run.attempts)
