@@ -279,6 +279,8 @@ class PromptArena:
         self.server = server
         self.model = model
         self.client = ModelClient(server, model)
+        # Reasoning effort for contestant answers (judging uses the default)
+        self.effort: Optional[str] = None
         # Judge defaults to the same model (self-evaluation); set_judge() overrides
         self.judge_client = self.client
         self.judge_label = "self-judge"
@@ -359,7 +361,7 @@ class PromptArena:
             messages = [{"role": "system", "content": prompt_info["prompt"]}]
 
             # Use non-streaming chat for cleaner collection
-            response = await self.client.chat(question, messages)
+            response = await self.client.chat(question, messages, effort=self.effort)
 
             parsed = split_thinking(response)
             result.response = parsed.content

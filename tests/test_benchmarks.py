@@ -169,7 +169,7 @@ class _FakeClient:
     """Answers GSM8K items: correct for even ids, wrong for odd, error on id 3."""
 
     async def chat_with_metrics(self, message, history=None, max_tokens=None,
-                                enable_thinking=None, http_client=None):
+                                enable_thinking=None, http_client=None, effort=None):
         from client import ChatMetrics
         q = history[-1]["content"]
         n = int(q.rsplit("q", 1)[-1])
@@ -195,3 +195,11 @@ def test_run_bench_scores_and_strips_thinking():
     assert statuses == ["correct", "wrong", "correct", "error", "correct", "wrong"]
     assert "running" in seen
     assert results[3].error.startswith("RuntimeError")
+
+
+def test_token_budget_scales_with_effort():
+    from benchmarks.runner import token_budget
+    assert token_budget(512, None) == 512
+    assert token_budget(512, "off") == 512
+    assert token_budget(512, "on") == token_budget(512, "high") == 2048
+    assert token_budget(512, "xhigh") == token_budget(512, "max") == 4096

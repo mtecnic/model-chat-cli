@@ -11,7 +11,7 @@ from rich.text import Text
 from rich.prompt import IntPrompt, Prompt
 
 from stress_tester import StressTester, TestResult, TestStats
-from ui.components import CellGrid, format_menu_item
+from ui.components import CellGrid, ask_effort, effort_label, format_menu_item
 from ui.interrupt import run_interruptible
 
 
@@ -46,13 +46,14 @@ def _results_grid(results: List[TestResult]) -> CellGrid:
 class StressTestView:
     """Handle stress test interface and visualization."""
 
-    def __init__(self, console: Console, server: dict, model: str):
+    def __init__(self, console: Console, server: dict, model: str, effort: str = "off"):
         self.console = console
         self.server = server
         self.model = model
         self.max_tokens = 256
         self.system_prompt = ""
-        self.tester = StressTester(server, model)
+        self.effort = effort
+        self.tester = StressTester(server, model, effort=effort)
         self.current_results: List[TestResult] = []
         self.current_stats = TestStats()
 
@@ -91,10 +92,15 @@ class StressTestView:
         else:
             self.system_prompt = ""
 
+        # Reasoning effort (same for every request, so runs compare)
+        self.console.print()
+        self.effort = ask_effort(self.effort)
+
         # Apply to tester
         self.tester = StressTester(
             self.server, self.model,
-            max_tokens=self.max_tokens, system_prompt=self.system_prompt
+            max_tokens=self.max_tokens, system_prompt=self.system_prompt,
+            effort=self.effort,
         )
         self.console.print()
 
@@ -576,6 +582,8 @@ class StressTestView:
         summary.add_row("Failed", f"[status.error]{s.failed}[/status.error]")
         summary.add_row("Success Rate", f"{(s.success / s.total * 100):.1f}%" if s.total > 0 else "N/A")
         summary.add_row("Max Tokens", str(self.max_tokens))
+        summary.add_row("Effort", effort_label(
+            self.effort, self.tester._model_client.effective_effort(self.effort)))
 
         self.console.print(summary)
 
@@ -760,6 +768,8 @@ class StressTestView:
         summary.add_row("Avg Tool Calls / task", f"{s.avg_tool_calls_per_task:.1f}")
         summary.add_row("Avg Wall Time / task", f"{s.avg_response_time:.2f}s")
         summary.add_row("Total Wall Clock", f"{s.wall_clock_time:.1f}s")
+        summary.add_row("Effort", effort_label(
+            self.effort, self.tester._model_client.effective_effort(self.effort)))
         self.console.print(summary)
 
         # Per-difficulty breakdown

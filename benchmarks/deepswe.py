@@ -371,14 +371,22 @@ def ensure_checkout(commit: str) -> Path:
 # --------------------------------------------------------------------------- #
 def build_job_config(server: dict, model: str, job_name: str, tasks: List[str],
                      attempts: int, concurrency: int, jobs_dir: Path = JOBS_DIR,
-                     tasks_dir: Path = CHECKOUT_DIR / "tasks") -> dict:
+                     tasks_dir: Path = CHECKOUT_DIR / "tasks",
+                     extra_body: Optional[dict] = None) -> dict:
     """Pier JobConfig for mini-swe-agent against an OpenAI-compatible server.
 
     `hosted_vllm/` goes through LiteLLM chat completions (`openai/` would make
     Pier use the Responses API). The api_base inside config_yaml is also what
     Pier reads to allowlist the server in the sandbox proxy.
+
+    `extra_body` (e.g. reasoning effort / chat_template_kwargs) is merged
+    into every request the agent sends, via LiteLLM's extra_body.
     """
     base = server["url"].rstrip("/") + "/v1"
+    model_yaml = f"model:\n  model_kwargs:\n    api_base: {base}\n    api_key: none\n"
+    if extra_body:
+        # JSON is valid YAML flow style
+        model_yaml += f"    extra_body: {json.dumps(extra_body)}\n"
     return {
         "job_name": job_name,
         "jobs_dir": str(jobs_dir),
@@ -393,7 +401,7 @@ def build_job_config(server: dict, model: str, job_name: str, tasks: List[str],
                     "HOSTED_VLLM_API_KEY": "none"},
             "kwargs": {
                 "cost_limit": 0,
-                "config_yaml": f"model:\n  model_kwargs:\n    api_base: {base}\n    api_key: none\n",
+                "config_yaml": model_yaml,
             },
         }],
         "datasets": [{"path": str(tasks_dir), "task_names": list(tasks)}],
@@ -474,6 +482,7 @@ class DeepSWERun:
     log_path: Optional[Path] = None
     returncode: Optional[int] = None
     stopped: bool = False
+    extra_body: Optional[dict] = None   # merged into the agent's requests
 
     def last_log_line(self) -> str:
         if not self.log_path or not self.log_path.exists():
@@ -503,7 +512,8 @@ async def run_deepswe(server: dict, model: str, run: DeepSWERun, concurrency: in
     run.job_dir.parent.mkdir(parents=True, exist_ok=True)
     config_path = run.job_dir.parent / f"{run.job_name}.json"
     config = build_job_config(server, model, run.job_name, run.tasks, run.attempts,
-                              concurrency, jobs_dir=run.job_dir.parent)
+                              concurrency, jobs_dir=run.job_dir.parent,
+                              extra_body=run.extra_body)
     config_path.write_text(json.dumps(config, indent=2))
     run.log_path = run.job_dir.parent / f"{run.job_name}.log"
     baseline = dangling_images() if cleanup_images else set()

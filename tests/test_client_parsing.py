@@ -7,7 +7,7 @@ import pytest
 
 from client import (
     CONTENT, REASONING, ChatMetrics, ModelClient, ModelServerError,
-    _normalize_tool_calls, iter_ollama_events, iter_openai_events, wrap_think,
+    _normalize_tool_calls, nearest_effort, iter_ollama_events, iter_openai_events, wrap_think,
 )
 
 
@@ -187,6 +187,142 @@ def test_ollama_think_flag_and_unsupported_retry():
     assert text == "plain"
     assert seen[0]["think"] is True and "options" not in seen[0]
     assert "think" not in seen[1]
+
+
+# ---------------------------------------------------------------- effort
+
+OK_SSE = sse(delta(content="ok"), "[DONE]")
+
+
+def test_nearest_effort():
+    assert nearest_effort("medium", ["low", "high", "xhigh"]) == "high"   # tie -> higher
+    assert nearest_effort("max", ["low", "high", "xhigh"]) == "xhigh"
+    assert nearest_effort("minimal", ["low", "high"]) == "low"
+    assert nearest_effort("high", ["off"]) is None
+
+
+def test_openai_effort_payload_sets_every_thinking_switch():
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, content=OK_SSE)
+
+    client, http = make_client("openai", handler)
+    run(client.chat_with_metrics("hi", effort="high", http_client=http))
+    run(client.chat_with_metrics("hi", effort="on", http_client=http))
+    run(client.chat_with_metrics("hi", effort="off", http_client=http))
+    run(client.chat_with_metrics("hi", http_client=http))
+    assert seen[0]["reasoning_effort"] == "high"
+    assert seen[0]["chat_template_kwargs"] == {
+        "enable_thinking": True, "thinking": True, "reasoning_effort": "high"}
+    assert "reasoning_effort" not in seen[1]
+    assert seen[1]["chat_template_kwargs"] == {"enable_thinking": True, "thinking": True}
+    assert "reasoning_effort" not in seen[2]
+    assert seen[2]["chat_template_kwargs"] == {"enable_thinking": False, "thinking": False}
+    assert "chat_template_kwargs" not in seen[3]   # no effort, no /think: untouched
+
+
+def test_openai_unsupported_effort_falls_back_and_is_remembered():
+    # Qwen4's template on vLLM rejects levels outside its own set.
+    seen = []
+
+    def handler(request):
+        p = json.loads(request.content)
+        seen.append(p)
+        if p.get("reasoning_effort") not in (None, "low", "high", "xhigh"):
+            return httpx.Response(400, json={"error": {
+                "message": f'unsupported Qwen4 reasoning_effort "{p["reasoning_effort"]}"; '
+                           'expected xhigh, high, low, or off',
+                "param": "chat_template_kwargs"}})
+        return httpx.Response(200, content=OK_SSE)
+
+    client, http = make_client("openai", handler)
+    text, _ = run(client.chat_with_metrics("hi", effort="medium", http_client=http))
+    assert "ok" in text
+    assert [p.get("reasoning_effort") for p in seen] == ["medium", "high"]
+    assert seen[1]["chat_template_kwargs"]["reasoning_effort"] == "high"
+    assert client.effective_effort("medium") == "high"
+    run(client.chat_with_metrics("hi", effort="medium", http_client=http))
+    assert seen[2]["reasoning_effort"] == "high"   # no second rejection
+
+
+def test_openai_effort_dropped_when_server_lists_no_levels():
+    seen = []
+
+    def handler(request):
+        p = json.loads(request.content)
+        seen.append(p)
+        if "reasoning_effort" in p:
+            return httpx.Response(400, json={"error": "Unrecognized field reasoning_effort"})
+        return httpx.Response(200, content=OK_SSE)
+
+    client, http = make_client("openai", handler)
+    run(client.chat_with_metrics("hi", effort="low", http_client=http))
+    assert "reasoning_effort" not in seen[1]
+    assert "reasoning_effort" not in seen[1]["chat_template_kwargs"]
+    assert seen[1]["chat_template_kwargs"]["enable_thinking"] is True
+    assert client.effective_effort("low") is None
+
+
+def test_ollama_effort_levels_and_fallbacks():
+    seen = []
+
+    def handler(request):
+        p = json.loads(request.content)
+        seen.append(p)
+        if isinstance(p.get("think"), str):
+            return httpx.Response(400, json={"error": "think value \"high\" is not supported for this model"})
+        return httpx.Response(200, content=ndjson({"message": {"content": "x"}, "done": True}))
+
+    client, http = make_client("ollama", handler)
+    run(client.chat_with_metrics("hi", effort="max", http_client=http))
+    assert seen[0]["think"] == "high" and seen[1]["think"] is True
+    assert client.effective_effort("max") is None
+    run(client.chat_with_metrics("hi", effort="off", http_client=http))
+    assert seen[2]["think"] is False
+
+
+def test_tool_calls_carry_effort_and_fall_back():
+    seen = []
+
+    def handler(request):
+        p = json.loads(request.content)
+        seen.append(p)
+        if p.get("reasoning_effort") == "max":
+            return httpx.Response(400, json={"error": {"message":
+                'unsupported reasoning_effort "max"; expected xhigh, high, low, or off'}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "done"}}]})
+
+    client, http = make_client("openai", handler)
+    content, calls, _ = run(client.chat_with_tools(
+        [{"role": "user", "content": "x"}], [], effort="max", http_client=http))
+    assert content == "done" and calls == []
+    assert [p.get("reasoning_effort") for p in seen] == ["max", "xhigh"]
+    assert seen[1]["chat_template_kwargs"]["enable_thinking"] is True
+
+
+def test_probe_effort_and_effort_body():
+    seen = []
+
+    def handler(request):
+        p = json.loads(request.content)
+        seen.append(p)
+        if p.get("reasoning_effort") == "medium":
+            return httpx.Response(400, json={"error": "reasoning_effort: expected low or high"})
+        return httpx.Response(200, content=OK_SSE)
+
+    client, http = make_client("openai", handler)
+    assert run(client.probe_effort("medium", http_client=http)) == "high"
+    assert run(client.probe_effort("low", http_client=http)) == "low"
+    n = len(seen)
+    assert run(client.probe_effort("low", http_client=http)) == "low"   # cached, no request
+    assert len(seen) == n
+    assert run(client.probe_effort("off", http_client=http)) is None
+    assert client.effort_body("medium") == {
+        "chat_template_kwargs": {"enable_thinking": True, "thinking": True, "reasoning_effort": "high"},
+        "reasoning_effort": "high"}
+    assert client.effort_body(None) == {}
 
 
 def test_ollama_http_error_surfaces_message():

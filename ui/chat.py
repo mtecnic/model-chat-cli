@@ -7,7 +7,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.formatted_text import HTML
 
-from client import ModelClient
+from client import EFFORT_CHOICES, ModelClient
 from storage.history import ChatHistoryManager
 from ui.components import format_stats_line, estimate_tokens
 from think_parser import parsed_chat_stream, ChunkType
@@ -17,7 +17,7 @@ from ui.interrupt import run_interruptible
 class ChatView:
     """Handle chat interface with streaming responses."""
 
-    def __init__(self, console: Console, server: dict, model: str):
+    def __init__(self, console: Console, server: dict, model: str, effort: str = "off"):
         self.console = console
         self.server = server
         self.model = model
@@ -32,8 +32,20 @@ class ChatView:
         # System prompt
         self.system_prompt = ""
 
-        # Thinking mode toggle
-        self.thinking_enabled = False
+        # Reasoning effort: "off", "on" (model's default effort) or a level.
+        # /think flips between off and the last non-off setting.
+        self.effort = effort
+        self._last_effort = effort if effort != "off" else "on"
+        self._effort_noted = set()   # levels whose server fallback was shown
+
+    @property
+    def thinking_enabled(self) -> bool:
+        return self.effort != "off"
+
+    def _set_effort(self, effort: str):
+        if effort != "off":
+            self._last_effort = effort
+        self.effort = effort
 
     async def run(self):
         """Run the chat interface."""
@@ -147,7 +159,7 @@ class ChatView:
             stream = parsed_chat_stream(
                 self.client.chat_stream(
                     None, messages_with_system,
-                    enable_thinking=self.thinking_enabled,
+                    effort=self.effort,
                 ),
                 start_thinking=self.thinking_enabled,
             )
@@ -248,6 +260,7 @@ class ChatView:
                 think_tokens=think_token_count if self.thinking_enabled else None,
             )
             self.console.print(stats)
+        self._note_effort_fallback()
         self.console.print()
 
         # Keep partial replies (interrupt / mid-stream error) so the
@@ -259,7 +272,7 @@ class ChatView:
 
     async def _handle_command(self, command: str) -> str:
         """Handle special commands."""
-        cmd = command.lower().split()[0]
+        cmd, *args = command.lower().split()
 
         if cmd in ("/quit", "/q"):
             self.console.print("  [chrome]Goodbye![/chrome]")
@@ -302,11 +315,11 @@ class ChatView:
             await self._handle_history()
 
         elif cmd == "/think":
-            self.thinking_enabled = not self.thinking_enabled
-            state = "ON" if self.thinking_enabled else "OFF"
-            style = "status.ok" if self.thinking_enabled else "chrome"
-            self.console.print(f"  [{style}]Thinking: {state}[/{style}]")
-            self.console.print()
+            self._set_effort("off" if self.thinking_enabled else self._last_effort)
+            self._print_effort_state()
+
+        elif cmd == "/effort":
+            self._handle_effort(args)
 
         elif cmd == "/help":
             self.console.print()
@@ -318,6 +331,7 @@ class ChatView:
             self.console.print("  [accent]/history[/accent]      Load a saved conversation")
             self.console.print("  [accent]/system[/accent]       System prompt")
             self.console.print("  [accent]/think[/accent]        Toggle reasoning mode")
+            self.console.print("  [accent]/effort[/accent] [chrome]<lvl>[/chrome]  Reasoning effort: off on minimal low medium high xhigh max")
             self.console.print("  [accent]/stress[/accent]       Stress test")
             self.console.print("  [accent]/bench[/accent]        Accuracy benchmarks (GSM8K, MMLU-Pro, ARC, HumanEval)")
             self.console.print("  [accent]/arena[/accent]        Multi-model arena (side by side)")
@@ -333,6 +347,51 @@ class ChatView:
 
         return "continue"
 
+    _EFFORT_ALIASES = {"none": "off", "false": "off", "0": "off",
+                       "default": "on", "true": "on", "auto": "on",
+                       "min": "minimal", "med": "medium", "mid": "medium",
+                       "hi": "high", "extra": "xhigh", "x-high": "xhigh"}
+
+    def _handle_effort(self, args: list):
+        """/effort [level]: show or set the reasoning effort."""
+        if not args:
+            self._print_effort_state()
+            self.console.print(f"  [chrome]Usage: /effort <{'|'.join(EFFORT_CHOICES)}>[/chrome]")
+            self.console.print("  [chrome]on = thinking with the model's default effort. Levels a model "
+                               "doesn't support fall back to the nearest one it does.[/chrome]")
+            self.console.print()
+            return
+        level = self._EFFORT_ALIASES.get(args[0], args[0])
+        if level not in EFFORT_CHOICES:
+            self.console.print(f"  [status.warn]Unknown effort '{args[0]}'[/status.warn]  "
+                               f"[chrome]choose: {' '.join(EFFORT_CHOICES)}[/chrome]")
+            self.console.print()
+            return
+        self._set_effort(level)
+        self._print_effort_state()
+
+    def _print_effort_state(self):
+        if not self.thinking_enabled:
+            self.console.print("  [chrome]Thinking: OFF[/chrome]")
+        else:
+            detail = "model default effort" if self.effort == "on" else f"effort {self.effort}"
+            used = self.client.effective_effort(self.effort)
+            if self.effort not in ("on", used):
+                detail += f" [chrome](server uses {used or 'no level'})[/chrome]"
+            self.console.print(f"  [status.ok]Thinking: ON[/status.ok]  {detail}")
+        self.console.print()
+
+    def _note_effort_fallback(self):
+        """Say once per level when the server swapped the requested effort."""
+        used = self.client.effective_effort(self.effort)
+        if self.effort in ("off", "on", used) or self.effort in self._effort_noted:
+            return
+        self._effort_noted.add(self.effort)
+        msg = (f"uses '{used}' instead" if used
+               else "takes no effort level; thinking is just on")
+        self.console.print(f"  [chrome]Effort '{self.effort}' isn't supported by this model; "
+                           f"it {msg}.[/chrome]")
+
     def _print_header(self):
         """Print the chat header."""
         server_addr = f"{self.server['ip']}:{self.server['port']}"
@@ -341,7 +400,8 @@ class ChatView:
         header.append("  ", style="chrome")
         header.append(server_addr, style="model.server")
         if self.thinking_enabled:
-            header.append("  think", style="status.ok")
+            label = "think" if self.effort == "on" else f"think:{self.effort}"
+            header.append(f"  {label}", style="status.ok")
         self.console.print()
         self.console.rule(header, style="chrome.border")
         self.console.print()

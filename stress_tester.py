@@ -231,7 +231,8 @@ class StressTester:
 
     def __init__(
         self, server: dict, model: str,
-        max_tokens: int = 256, system_prompt: str = ""
+        max_tokens: int = 256, system_prompt: str = "",
+        effort: Optional[str] = None,
     ):
         """Initialize stress tester.
 
@@ -240,11 +241,15 @@ class StressTester:
             model: Model name to test
             max_tokens: Max output tokens per request (controls fairness)
             system_prompt: Optional system prompt prepended to all requests
+            effort: Reasoning effort for every request (client.EFFORT_CHOICES);
+                None leaves the model's default. Warmup uses it too, so an
+                unsupported level's fallback is learned before the timed run.
         """
         self.server = server
         self.model = model
         self.max_tokens = max_tokens
         self.system_prompt = system_prompt
+        self.effort = effort
         self.logger = setup_logger("stress_tester")
         self.results: List[TestResult] = []
         self.stats = TestStats()
@@ -310,7 +315,8 @@ class StressTester:
         for prompt, mt in attempts:
             try:
                 await self._model_client.chat_with_metrics(
-                    prompt, [], max_tokens=mt, http_client=self._http_client
+                    prompt, [], max_tokens=mt, http_client=self._http_client,
+                    effort=self.effort,
                 )
             except Exception as e:
                 msg = f"{type(e).__name__}: {e}"
@@ -375,7 +381,7 @@ class StressTester:
             response, metrics = await self._model_client.chat_with_metrics(
                 prompt, messages,
                 max_tokens=max_tokens if max_tokens is not None else self.max_tokens,
-                http_client=self._http_client,
+                http_client=self._http_client, effort=self.effort,
             )
 
             self.logger.debug(f"Request #{request_id} completed: {len(response)} chars")
@@ -537,6 +543,8 @@ class StressTester:
                 "model": self.model,
                 "max_tokens": self.max_tokens,
                 "system_prompt": self.system_prompt,
+                "effort": self.effort,
+                "effort_used": self._model_client.effective_effort(self.effort),
                 "timestamp": datetime.now().isoformat(),
                 "stats": asdict(self.stats),
                 "results": [asdict(r) for r in self.results],
@@ -1024,6 +1032,7 @@ class StressTester:
                         http_client=self._http_client,
                         tools=active_tools,
                         executors=active_executors,
+                        effort=self.effort,
                     )
                     score = score_task(task, traj)
                     result.end_time = time.monotonic()

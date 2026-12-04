@@ -274,3 +274,21 @@ def estimate_tokens(text: str) -> int:
         tokens += 2.5
 
     return max(1, int(tokens + newlines))
+
+
+def ask_effort(default: str = "off") -> str:
+    """Wizard prompt for reasoning effort (see client.EFFORT_CHOICES).
+
+    Every model in a run gets the same setting, so results compare like for
+    like; levels a model lacks fall back to its nearest one (shown per model)."""
+    from rich.prompt import Prompt
+    from client import EFFORT_CHOICES
+    return Prompt.ask("[prompt]Reasoning effort[/prompt] [chrome](off/on = model default)[/chrome]",
+                      choices=list(EFFORT_CHOICES), default=default)
+
+
+def effort_label(requested: str, used: Optional[str]) -> str:
+    """'high', or 'medium→high' when the server swapped the level."""
+    if requested in ("off", "on") or used == requested:
+        return requested
+    return f"{requested}→{used or 'on'}"
